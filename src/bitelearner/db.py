@@ -128,6 +128,23 @@ class Database:
             cols = {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}
             if column.split()[0] not in cols:
                 self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
+        # Scope subject-name uniqueness to each account. Rebuild legacy global UNIQUE(name) table if needed.
+        subject_indexes = list(self.conn.execute("PRAGMA index_list(subjects)"))
+        has_global_name_unique = False
+        for idx in subject_indexes:
+            if idx[2]:
+                cols = [x[2] for x in self.conn.execute("PRAGMA index_info(" + idx[1] + ")")]
+                if cols == ["name"]:
+                    has_global_name_unique = True
+        if has_global_name_unique:
+            self.conn.execute("ALTER TABLE subjects RENAME TO subjects_legacy")
+            self.conn.execute("""CREATE TABLE subjects(
+                id INTEGER PRIMARY KEY, user_id INTEGER, name TEXT NOT NULL,
+                description TEXT DEFAULT '', UNIQUE(user_id,name))""")
+            self.conn.execute("""INSERT INTO subjects(id,user_id,name,description)
+                SELECT id,user_id,name,description FROM subjects_legacy""")
+            self.conn.execute("DROP TABLE subjects_legacy")
+        self.conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_subjects_user_name ON subjects(user_id,name)")
         # Existing single-user content is claimed by the first account registered.
         self.conn.commit()
 
