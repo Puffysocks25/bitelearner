@@ -1,6 +1,17 @@
 import streamlit as st
 from bitelearner.db import Database
-from bitelearner.ingest import extract_upload, youtube_transcript, youtube_playlist_videos, is_youtube_playlist
+from bitelearner.ingest import extract_upload, youtube_transcript, youtube_playlist_videos
+from urllib.parse import urlparse, parse_qs
+
+
+def is_youtube_playlist(url):
+    """Recognize playlist URLs locally so app startup doesn't depend on this export."""
+    parsed = urlparse(url.strip())
+    host = parsed.netloc.lower().removeprefix("www.")
+    return (
+        host in {"youtube.com", "m.youtube.com", "music.youtube.com"}
+        and ("list" in parse_qs(parsed.query) or parsed.path.rstrip("/") == "/playlist")
+    )
 from bitelearner.learning import generate_lessons, build_session, grade_answer
 from bitelearner.review import schedule_review
 from bitelearner.config import settings
