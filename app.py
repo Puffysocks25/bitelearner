@@ -1,6 +1,6 @@
 import streamlit as st
 from bitelearner.db import Database
-from bitelearner.ingest import extract_upload, youtube_transcript, youtube_playlist_videos
+from bitelearner.ingest import extract_upload, youtube_transcript, youtube_playlist_videos, is_youtube_playlist
 from urllib.parse import urlparse, parse_qs
 from bitelearner.learning import generate_lessons, build_session, grade_answer
 from bitelearner.review import schedule_review
@@ -105,7 +105,7 @@ if page == "Add material":
                 if not url.strip():
                     st.warning("Paste a YouTube video or playlist link first.")
                 else:
-                    is_playlist = bool(parse_qs(urlparse(url.strip()).query).get("list"))
+                    is_playlist = is_youtube_playlist(url.strip())
                     sid = db.ensure_subject(subject_name)
                     if is_playlist:
                         try:
@@ -114,20 +114,24 @@ if page == "Add material":
                             st.error(str(e))
                         else:
                             imported = 0
+                            skipped = 0
                             lesson_total = 0
                             failures = []
-                            progress = st.progress(0, text=f"Found {len(videos)} videos. Starting import…")
+                            progress = st.progress(0, text=f"Found {len(videos)} videos. Checking your library…")
                             for index, video in enumerate(videos, start=1):
                                 try:
-                                    text, source_ref = youtube_transcript(video["url"])
-                                    source_id = db.add_source(
-                                        sid, "youtube", video["url"],
-                                        f"{video['title']} · {source_ref}", text
-                                    )
-                                    lessons = generate_lessons(text, source_ref)
-                                    db.save_lessons(source_id, lessons)
-                                    imported += 1
-                                    lesson_total += len(lessons)
+                                    if db.source_exists(sid, "youtube", video["url"]):
+                                        skipped += 1
+                                    else:
+                                        text, source_ref = youtube_transcript(video["url"])
+                                        source_id = db.add_source(
+                                            sid, "youtube", video["url"],
+                                            f"{video['title']} · {source_ref}", text
+                                        )
+                                        lessons = generate_lessons(text, source_ref)
+                                        db.save_lessons(source_id, lessons)
+                                        imported += 1
+                                        lesson_total += len(lessons)
                                 except Exception as e:
                                     failures.append(f"{video['title']}: {e}")
                                 progress.progress(
@@ -135,34 +139,39 @@ if page == "Add material":
                                     text=f"Processed {index} of {len(videos)} videos…"
                                 )
                             progress.empty()
-                            if imported:
+                            if imported or skipped:
                                 st.success(
-                                    f"Imported {imported} of {len(videos)} playlist videos "
-                                    f"and created {lesson_total} lessons."
+                                    f"Added {imported} new videos and {lesson_total} lessons. "
+                                    f"Skipped {skipped} already in this folder."
                                 )
                             if failures:
                                 st.warning(
                                     f"{len(failures)} video(s) couldn't be imported. "
-                                    "Other videos in the playlist were still processed."
+                                    "The other videos were still processed."
                                 )
                                 with st.expander("See videos that couldn't be imported"):
                                     for failure in failures:
                                         st.write("• " + failure)
-                            if not imported:
+                            if not imported and not failures:
+                                st.info("All videos in this playlist are already in this folder.")
+                            elif not imported and failures:
                                 st.info(
-                                    "No videos could be imported. YouTube may be blocking "
-                                    "transcript requests from the app's hosting server."
+                                    "No new videos were imported this time. YouTube may be "
+                                    "limiting caption access from the app's hosting server."
                                 )
                     else:
-                        with st.spinner("Fetching transcript and creating lessons…"):
-                            try:
-                                text, source_ref = youtube_transcript(url.strip())
-                                source_id = db.add_source(sid, "youtube", url.strip(), source_ref, text)
-                                lessons = generate_lessons(text, source_ref)
-                                db.save_lessons(source_id, lessons)
-                                st.success(f"Imported {len(lessons)} lessons.")
-                            except Exception as e:
-                                st.error(str(e))
+                        if db.source_exists(sid, "youtube", url.strip()):
+                            st.info("This video is already in that folder.")
+                        else:
+                            with st.spinner("Finding captions and creating lessons…"):
+                                try:
+                                    text, source_ref = youtube_transcript(url.strip())
+                                    source_id = db.add_source(sid, "youtube", url.strip(), source_ref, text)
+                                    lessons = generate_lessons(text, source_ref)
+                                    db.save_lessons(source_id, lessons)
+                                    st.success(f"Imported {len(lessons)} lessons.")
+                                except Exception as e:
+                                    st.error(str(e))
     with tab_file:
         upload = st.file_uploader("Upload PDF, DOCX, Markdown or TXT", type=["pdf", "docx", "md", "txt"])
         subject_name = st.selectbox("File folder", [s["name"] for s in subjects] or ["General"], key="file_subject")
