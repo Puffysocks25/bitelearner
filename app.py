@@ -63,7 +63,10 @@ if st.session_state.get("replay_tour"):
 with st.sidebar:
     st.title("🍪 Bite Learner")
     st.caption("Signed in as " + user["username"])
-    page = st.radio("Navigate", ["Today", "Library", "Add material", "Progress", "Settings"], key="main_navigation")
+    def go_to_add_material():
+    st.session_state["main_navigation"] = "Add material"
+
+page = st.radio("Navigate", ["Today", "Library", "Add material", "Progress", "Settings"], key="main_navigation")
     if st.button("Log out", use_container_width=True):
         logout()
     st.divider()
@@ -163,7 +166,7 @@ elif page == "Today":
         if create_first_folder:
             if first_folder.strip():
                 db.add_subject(first_folder.strip(), first_description.strip())
-                st.session_state["main_navigation"] = "Add material"
+                st.success("Folder created. Next, add a video, document or notes using Add material.")
                 st.rerun()
             else:
                 st.warning("Enter a topic name to create your folder.")
@@ -171,16 +174,14 @@ elif page == "Today":
     elif snapshot["sources"] == 0:
         st.subheader("Your folder is ready")
         st.write("Now add something you want to learn. Bite Learner can turn a YouTube video, a document or your own notes into short lessons.")
-        if st.button("Add learning material", type="primary):
-            st.session_state["main_navigation"] = "Add material"
-            st.rerun()
+        if st.button("Add learning material", type="primary", on_click=go_to_add_material):
+            pass
 
     elif snapshot["lessons"] == 0:
         st.subheader("Your learning material is here")
         st.write("There aren't any lessons ready yet. Add or import material to create your first learning bites.")
-        if st.button("Go to Add material", type="primary"):
-            st.session_state["main_navigation"] = "Add material"
-            st.rerun()
+        if st.button("Go to Add material", type="primary", on_click=go_to_add_material):
+            pass
 
     else:
         st.subheader("Welcome back" if snapshot["attempts"] else "Your first lessons are ready")
