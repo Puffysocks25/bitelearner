@@ -115,7 +115,7 @@ class Database:
         }
         # Create original tables first when starting from an empty database.
         self.conn.executescript("""
-        CREATE TABLE IF NOT EXISTS subjects(id INTEGER PRIMARY KEY, name TEXT NOT NULL, description TEXT DEFAULT '');
+        CREATE TABLE IF NOT EXISTS subjects(id INTEGER PRIMARY KEY, user_id INTEGER, name TEXT NOT NULL, description TEXT DEFAULT '', UNIQUE(user_id,name));
         CREATE TABLE IF NOT EXISTS sources(id INTEGER PRIMARY KEY, subject_id INTEGER NOT NULL, kind TEXT, title TEXT, source_ref TEXT, content TEXT, content_hash TEXT, created_at TEXT);
         CREATE TABLE IF NOT EXISTS ingestion_jobs(id INTEGER PRIMARY KEY, source_id INTEGER, status TEXT, error TEXT, created_at TEXT);
         CREATE TABLE IF NOT EXISTS lessons(id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL, title TEXT, body TEXT, source_ref TEXT, created_at TEXT);
@@ -128,6 +128,24 @@ class Database:
             cols = {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}
             if column.split()[0] not in cols:
                 self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
+        # Replace the old global UNIQUE(name) constraint with account-scoped uniqueness.
+        global_unique = False
+        for index in self.conn.execute("PRAGMA index_list(subjects)"):
+            if index[2]:
+                indexed = [col[2] for col in self.conn.execute("PRAGMA index_info(" + index[1] + ")")]
+                if indexed == ["name"]:
+                    global_unique = True
+                    break
+        if global_unique:
+            self.conn.execute("PRAGMA foreign_keys=OFF")
+            self.conn.execute("""CREATE TABLE subjects_new(
+                id INTEGER PRIMARY KEY, user_id INTEGER, name TEXT NOT NULL,
+                description TEXT DEFAULT '', UNIQUE(user_id,name))""")
+            self.conn.execute("INSERT INTO subjects_new(id,user_id,name,description) SELECT id,user_id,name,description FROM subjects")
+            self.conn.execute("DROP TABLE subjects")
+            self.conn.execute("ALTER TABLE subjects_new RENAME TO subjects")
+            self.conn.execute("PRAGMA foreign_keys=ON")
+        self.conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_subjects_user_name ON subjects(user_id,name)")
         # Existing single-user content is claimed by the first account registered.
         self.conn.commit()
 
