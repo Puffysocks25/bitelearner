@@ -129,6 +129,7 @@ class Database:
             if column.split()[0] not in cols:
                 self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
         # Replace the old global UNIQUE(name) constraint with account-scoped uniqueness.
+        self.conn.commit()
         global_unique = False
         for index in self.conn.execute("PRAGMA index_list(subjects)"):
             if index[2]:
