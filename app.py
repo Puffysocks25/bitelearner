@@ -14,20 +14,19 @@ user = authenticate()
 db = Database(user_id=user["id"])
 
 TOUR_STEPS = [
-    ("1. Start with something you want to learn",
-     "Open Add material. Choose Video for a YouTube link, File for a PDF/DOCX/TXT/Markdown file, or Notes to paste your own material. "
-     "Choose or create a folder so related topics stay together. Bite Learner turns the material into short lessons and practice questions."),
-    ("2. Read a learning bite",
-     "Open Library and choose a lesson. Read the explanation first. You can return to it whenever you need; nothing disappears after a study session."),
-    ("3. Practise from memory",
-     "Go to Today and select Start a study session. Read each question, answer without looking at the lesson, then choose Check answer. "
-     "You will see whether your answer matched and any explanation saved with that question."),
-    ("4. What 'review' actually means",
-     "A review is a chance to retrieve something you learned earlier, before you forget it. A correct answer moves that question further into the future; "
-     "an incorrect answer marks the lesson as needing more practice and schedules it sooner. The schedule is a helpful guide, not a deadline."),
-    ("5. Track progress — or just keep learning",
-     "Progress shows your XP, answered questions and lesson count. Library keeps your material. Settings lets you replay this guide. "
-     "If your library is empty, start at Add material; review questions appear after you have imported or added learning content."),
+    ("1. Create your first folder",
+     "Start here. Open Add material in the sidebar, choose the Folder tab, enter a name such as Python, Biology or Work, "
+     "and select Create folder. A folder keeps all the material for one subject together."),
+    ("2. Add something to learn",
+     "Stay in Add material. Choose Video for a YouTube link, File for a PDF/DOCX/TXT/Markdown document, or Notes to paste your own notes. "
+     "Choose the folder you just created. Bite Learner will turn the material into short lessons and practice questions."),
+    ("3. Read your first learning bite",
+     "Open Library in the sidebar. Choose a lesson in your folder and read the explanation. You can come back to it whenever you need."),
+    ("4. Try a short practice session",
+     "Open Today and choose Start a study session. Answer each question from memory, then select Check answer to see the result and explanation."),
+    ("5. Now, what does review mean?",
+     "Review means practising something you learned earlier so it stays in your memory. If you answer correctly, Bite Learner waits longer before showing it again. "
+     "If you get it wrong, it brings the question back sooner. You do not need to manage the schedule yourself."),
 ]
 
 def show_tour():
