@@ -3,7 +3,9 @@ from io import BytesIO
 from pathlib import Path
 import re
 import tempfile
-from urllib.parse import urlparse, parse_qs
+import json
+from urllib.parse import urlparse, parse_qs, quote
+from urllib.request import Request, urlopen
 
 
 def extract_upload(upload):
@@ -52,9 +54,8 @@ def _format_timestamp(seconds):
     return f"[{seconds // 60:02d}:{seconds % 60:02d}]"
 
 
-def _read_subtitle_file(path):
-    raw = Path(path).read_text(encoding="utf-8", errors="replace")
-    if path.endswith(".json3"):
+def _parse_subtitle_content(raw, suffix):
+    if suffix == ".json3":
         import json
         data = json.loads(raw)
         lines = []
@@ -86,6 +87,98 @@ def _read_subtitle_file(path):
         if line:
             lines.append(f"{_format_timestamp(current_time)} {line}")
     return "\n".join(lines)
+
+
+def _read_subtitle_file(path):
+    raw = Path(path).read_text(encoding="utf-8", errors="replace")
+    return _parse_subtitle_content(raw, Path(path).suffix.lower())
+
+
+_INVIDIOUS_INSTANCES = None
+
+
+def _invidious_instances():
+    """Get a small set of currently healthy HTTPS instances from Invidious' official registry."""
+    global _INVIDIOUS_INSTANCES
+    if _INVIDIOUS_INSTANCES is not None:
+        return _INVIDIOUS_INSTANCES
+    try:
+        request = Request(
+            "https://api.invidious.io/instances.json?sort_by=health",
+            headers={"User-Agent": "BiteLearner/1.0 (caption retrieval)"},
+        )
+        with urlopen(request, timeout=4) as response:
+            entries = json.loads(response.read(1_000_000).decode("utf-8"))
+        instances = []
+        for entry in entries if isinstance(entries, list) else []:
+            if not isinstance(entry, list) or len(entry) < 2 or not isinstance(entry[1], dict):
+                continue
+            details = entry[1]
+            uri = details.get("uri", "")
+            parsed = urlparse(uri)
+            monitor = details.get("monitor") or {}
+            if (
+                parsed.scheme == "https"
+                and parsed.hostname
+                and details.get("type") == "https"
+                and monitor.get("last_status") == 200
+                and float(monitor.get("uptime", 0) or 0) >= 90
+            ):
+                instances.append(uri.rstrip("/"))
+            if len(instances) >= 3:
+                break
+        _INVIDIOUS_INSTANCES = instances
+    except Exception:
+        _INVIDIOUS_INSTANCES = []
+    return _INVIDIOUS_INSTANCES
+
+
+def _invidious_get(path):
+    """Fetch a path from a healthy public Invidious instance, with strict host checks."""
+    for base in _invidious_instances():
+        host = urlparse(base).hostname
+        try:
+            request = Request(
+                base + path,
+                headers={"User-Agent": "BiteLearner/1.0 (caption retrieval)"},
+            )
+            with urlopen(request, timeout=5) as response:
+                final = urlparse(response.geturl())
+                if final.scheme != "https" or final.hostname != host:
+                    continue
+                return response.read(2_000_000), host
+        except Exception:
+            continue
+    raise ValueError("No public Invidious caption source responded.")
+
+
+def _invidious_transcript(video_id):
+    """Last lightweight caption fallback; does not download or transcribe video audio."""
+    raw, host = _invidious_get(f"/api/v1/captions/{quote(video_id)}?lang=en")
+    text = _parse_subtitle_content(raw.decode("utf-8", errors="replace"), ".vtt")
+    if not text.strip():
+        raise ValueError("No English captions were returned by the alternative source.")
+    return text, f"English captions via Invidious ({host})"
+
+
+def _invidious_playlist(playlist_id):
+    raw, host = _invidious_get(f"/api/v1/playlists/{quote(playlist_id)}")
+    info = json.loads(raw.decode("utf-8", errors="replace"))
+    videos = []
+    seen = set()
+    for entry in info.get("videos", []) if isinstance(info, dict) else []:
+        video_id = entry.get("videoId") if isinstance(entry, dict) else None
+        if not video_id or video_id in seen:
+            continue
+        seen.add(video_id)
+        videos.append({
+            "id": video_id,
+            "title": entry.get("title") or f"YouTube video {video_id}",
+            "url": f"https://www.youtube.com/watch?v={video_id}",
+        })
+    if not videos:
+        raise ValueError("The alternative source did not return any playlist videos.")
+    return videos
 
 
 def _youtube_dlp_transcript(url):
@@ -146,77 +239,84 @@ def youtube_transcript(url):
         if text.strip():
             return text, f"YouTube video {video_id}; timestamps retained"
     except Exception as exc:
-        errors.append(type(exc).__name__)
+        errors.append(f"{type(exc).__name__}: {exc}")
 
     try:
         text, source_ref = _youtube_dlp_transcript(f"https://www.youtube.com/watch?v={video_id}")
         return text, source_ref
     except Exception as exc:
-        errors.append(type(exc).__name__)
-        error_names = " ".join(errors).lower()
-        if "ipblocked" in error_names or "requestblocked" in error_names:
-            raise ValueError(
-                "YouTube is limiting transcript access from the app's hosting server. "
-                "Both free caption methods were tried, but neither could retrieve this video. "
-                "Other videos in the playlist can still import normally."
-            ) from None
+        errors.append(f"{type(exc).__name__}: {exc}")
+
+    try:
+        text, source_ref = _invidious_transcript(video_id)
+        return text, source_ref
+    except Exception as exc:
+        errors.append(f"{type(exc).__name__}: {exc}")
+
+    error_text = " ".join(errors).lower()
+    if any(token in error_text for token in ("ipblocked", "requestblocked", "http error 429", "too many requests")):
         raise ValueError(
-            "Bite Learner couldn't retrieve captions for this video. It may not have "
-            "accessible captions, or YouTube may be limiting access. Other playlist "
-            "videos can still import normally."
+            "YouTube is limiting caption access from the app's hosting server. "
+            "Bite Learner also tried an alternative public caption source, but it wasn't available. "
+            "Other videos in the playlist can still import normally."
         ) from None
+    raise ValueError(
+        "Bite Learner couldn't retrieve captions for this video. It may not have captions, "
+        "or the available free sources may be temporarily unavailable. Other playlist "
+        "videos can still import normally."
+    ) from None
 
 
 def youtube_playlist_videos(url):
-    """Return video metadata for every entry in a YouTube playlist, in playlist order."""
+    """Return playlist videos in order, using yt-dlp then an alternative public API."""
     if not is_youtube_playlist(url):
         raise ValueError("Paste a YouTube playlist link to import a playlist.")
+
+    playlist_id = (parse_qs(urlparse(url.strip()).query).get("list") or [None])[0]
     try:
         import yt_dlp
-    except ImportError:
-        raise ValueError(
-            "Playlist importing needs yt-dlp, which isn't installed in this deployment yet."
-        ) from None
-
-    options = {
-        "extract_flat": "in_playlist",
-        "skip_download": True,
-        "quiet": True,
-        "no_warnings": True,
-        "ignoreerrors": True,
-        "noplaylist": False,
-    }
-    try:
+        options = {
+            "extract_flat": "in_playlist",
+            "skip_download": True,
+            "quiet": True,
+            "no_warnings": True,
+            "ignoreerrors": True,
+            "noplaylist": False,
+            "socket_timeout": 8,
+            "retries": 1,
+            "extractor_retries": 1,
+        }
         with yt_dlp.YoutubeDL(options) as ydl:
             info = ydl.extract_info(url, download=False)
+        videos = []
+        seen = set()
+        for entry in (info or {}).get("entries") or []:
+            if not entry:
+                continue
+            video_id = entry.get("id")
+            if not video_id and entry.get("url"):
+                candidate = str(entry["url"])
+                video_id = candidate.rsplit("=", 1)[-1] if "://" not in candidate else _video_id(candidate)
+            if not video_id or video_id in seen:
+                continue
+            seen.add(video_id)
+            videos.append({
+                "id": video_id,
+                "title": entry.get("title") or f"YouTube video {video_id}",
+                "url": f"https://www.youtube.com/watch?v={video_id}",
+            })
+        if videos:
+            return videos
     except Exception:
-        raise ValueError(
-            "Bite Learner couldn't read this playlist. Check that it is public or unlisted "
-            "and that the link is correct."
-        ) from None
+        pass
 
-    if not info:
-        raise ValueError(
-            "Bite Learner couldn't read this playlist. Check that it is public or unlisted."
-        )
+    if playlist_id:
+        try:
+            return _invidious_playlist(playlist_id)
+        except Exception:
+            pass
 
-    videos = []
-    seen = set()
-    for entry in info.get("entries") or []:
-        if not entry:
-            continue
-        video_id = entry.get("id")
-        if not video_id and entry.get("url"):
-            candidate = str(entry["url"])
-            video_id = candidate.rsplit("=", 1)[-1] if "://" not in candidate else _video_id(candidate)
-        if not video_id or video_id in seen:
-            continue
-        seen.add(video_id)
-        videos.append({
-            "id": video_id,
-            "title": entry.get("title") or f"YouTube video {video_id}",
-            "url": f"https://www.youtube.com/watch?v={video_id}",
-        })
-    if not videos:
-        raise ValueError("No accessible videos were found in that playlist.")
-    return videos
+    raise ValueError(
+        "Bite Learner couldn't read this playlist through its free import sources. "
+        "Check that the playlist is public or unlisted, then try again later."
+    ) from None
