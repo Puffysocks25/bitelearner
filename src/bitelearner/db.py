@@ -114,16 +114,8 @@ class Database:
             "study_sessions": "user_id INTEGER",
         }
         # Create original tables first when starting from an empty database.
-        self.conn.executescript("""
-        CREATE TABLE IF NOT EXISTS subjects(id INTEGER PRIMARY KEY, user_id INTEGER, name TEXT NOT NULL, description TEXT DEFAULT '', UNIQUE(user_id,name));
-        CREATE TABLE IF NOT EXISTS sources(id INTEGER PRIMARY KEY, subject_id INTEGER NOT NULL, kind TEXT, title TEXT, source_ref TEXT, content TEXT, content_hash TEXT, created_at TEXT);
-        CREATE TABLE IF NOT EXISTS ingestion_jobs(id INTEGER PRIMARY KEY, source_id INTEGER, status TEXT, error TEXT, created_at TEXT);
-        CREATE TABLE IF NOT EXISTS lessons(id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL, title TEXT, body TEXT, source_ref TEXT, created_at TEXT);
-        CREATE TABLE IF NOT EXISTS questions(id INTEGER PRIMARY KEY, lesson_id INTEGER NOT NULL, kind TEXT, prompt TEXT, answer TEXT, choices TEXT, explanation TEXT);
-        CREATE TABLE IF NOT EXISTS question_attempts(id INTEGER PRIMARY KEY, question_id INTEGER, answer TEXT, correct INTEGER, xp INTEGER, created_at TEXT);
-        CREATE TABLE IF NOT EXISTS review_cards(id INTEGER PRIMARY KEY, lesson_id INTEGER UNIQUE, due_at TEXT, interval_days INTEGER DEFAULT 1, repetitions INTEGER DEFAULT 0, lapses INTEGER DEFAULT 0);
-        CREATE TABLE IF NOT EXISTS study_sessions(id INTEGER PRIMARY KEY, questions INTEGER, xp INTEGER, created_at TEXT);
-        """)
+        for statement in ["CREATE TABLE IF NOT EXISTS subjects(id INTEGER PRIMARY KEY, user_id INTEGER, name TEXT NOT NULL, description TEXT DEFAULT '', UNIQUE(user_id,name))","CREATE TABLE IF NOT EXISTS sources(id INTEGER PRIMARY KEY, subject_id INTEGER NOT NULL, kind TEXT, title TEXT, source_ref TEXT, content TEXT, content_hash TEXT, created_at TEXT)","CREATE TABLE IF NOT EXISTS ingestion_jobs(id INTEGER PRIMARY KEY, source_id INTEGER, status TEXT, error TEXT, created_at TEXT)","CREATE TABLE IF NOT EXISTS lessons(id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL, title TEXT, body TEXT, source_ref TEXT, created_at TEXT)","CREATE TABLE IF NOT EXISTS questions(id INTEGER PRIMARY KEY, lesson_id INTEGER NOT NULL, kind TEXT, prompt TEXT, answer TEXT, choices TEXT, explanation TEXT)","CREATE TABLE IF NOT EXISTS question_attempts(id INTEGER PRIMARY KEY, question_id INTEGER, answer TEXT, correct INTEGER, xp INTEGER, created_at TEXT)","CREATE TABLE IF NOT EXISTS review_cards(id INTEGER PRIMARY KEY, lesson_id INTEGER UNIQUE, due_at TEXT, interval_days INTEGER DEFAULT 1, repetitions INTEGER DEFAULT 0, lapses INTEGER DEFAULT 0)","CREATE TABLE IF NOT EXISTS study_sessions(id INTEGER PRIMARY KEY, questions INTEGER, xp INTEGER, created_at TEXT)"]:
+            self.conn.execute(statement)
         for table, column in definitions.items():
             cols = {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}
             if column.split()[0] not in cols:
