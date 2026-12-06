@@ -67,8 +67,6 @@ def authenticate():
 
     st.title("🍪 Bite Learner")
     st.caption("Your own space to learn, practise and remember.")
-    if not db.remote:
-        st.warning("The app is using local storage. Configure TURSO_DATABASE_URL and TURSO_AUTH_TOKEN in Streamlit secrets before inviting other people; local storage may be lost when the app restarts.")
     login_tab, signup_tab, recovery_tab = st.tabs(["Log in", "Create account", "Forgot password?"])
 
     with login_tab:
