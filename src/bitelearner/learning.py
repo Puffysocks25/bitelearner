@@ -40,7 +40,7 @@ def generate_lessons(text, source_ref="Source"):
 
 
 def build_session(db, focus, size):
-    due=db.due_questions(); weak=db.weak_questions(); new=db.new_questions(focus)
+    due=db.due_questions(focus); weak=db.weak_questions(focus); new=db.new_questions(focus)
     # Round-robin across categories to interleave learning and retrieval.
     buckets=[due,weak,new]; deck=[]; seen=set()
     while len(deck)<size and any(buckets):
