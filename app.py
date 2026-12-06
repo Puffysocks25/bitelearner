@@ -60,13 +60,13 @@ if st.session_state.get("replay_tour"):
     st.session_state.pop("replay_tour", None)
     show_tour()
 
+def go_to_add_material():
+    st.session_state["main_navigation"] = "Add material"
+
 with st.sidebar:
     st.title("🍪 Bite Learner")
     st.caption("Signed in as " + user["username"])
-    def go_to_add_material():
-    st.session_state["main_navigation"] = "Add material"
-
-page = st.radio("Navigate", ["Today", "Library", "Add material", "Progress", "Settings"], key="main_navigation")
+    page = st.radio("Navigate", ["Today", "Library", "Add material", "Progress", "Settings"], key="main_navigation")
     if st.button("Log out", use_container_width=True):
         logout()
     st.divider()
