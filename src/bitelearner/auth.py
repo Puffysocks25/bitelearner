@@ -1,55 +1,60 @@
-"""Account registration and persistent sign-in for Bite Learner."""
+"""Username/password accounts with security-question recovery."""
 import hashlib
 import hmac
 import secrets
+import unicodedata
 from datetime import datetime, timedelta, timezone
 
 import streamlit as st
 import extra_streamlit_components as stx
 
-from .config import settings
 from .db import Database
 
 COOKIE_NAME = "bitelearner_session"
+QUESTIONS = [
+    "What was the name of your first school?",
+    "What was the name of your first pet?",
+    "In which city were you born?",
+    "What was your childhood nickname?",
+    "What was the first concert you attended?",
+    "What is the name of a memorable teacher?",
+]
 
 
 def _cookie_manager():
-    cfg = settings()
-    secret = cfg.get("AUTH_COOKIE_PASSWORD", "")
-    if len(secret) < 32:
-        st.error("Account sign-in needs AUTH_COOKIE_PASSWORD in Streamlit secrets (use a long random value of at least 32 characters).")
-        st.stop()
     manager = stx.CookieManager(key="bitelearner_cookie_manager")
     if not manager.ready():
         st.stop()
     return manager
 
 
-def _password_hash(password, salt=None):
+def _normalise(value):
+    return unicodedata.normalize("NFKC", value).strip().casefold()
+
+
+def _hash_secret(value, salt=None):
     salt = salt or secrets.token_bytes(16)
-    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 310000)
+    digest = hashlib.pbkdf2_hmac("sha256", _normalise(value).encode(), salt, 310000)
     return salt.hex() + "$" + digest.hex()
 
 
-def _password_matches(password, encoded):
+def _matches(value, encoded):
     try:
-        salt_hex, digest_hex = encoded.split("$", 1)
-        candidate = _password_hash(password, bytes.fromhex(salt_hex)).split("$", 1)[1]
-        return hmac.compare_digest(candidate, digest_hex)
-    except (ValueError, TypeError):
+        salt_hex, expected = encoded.split("$", 1)
+        actual = _hash_secret(value, bytes.fromhex(salt_hex)).split("$", 1)[1]
+        return hmac.compare_digest(actual, expected)
+    except (ValueError, TypeError, AttributeError):
         return False
 
 
 def _issue_session(db, user_id):
-    token = secrets.token_urlsafe(40)
-    token_hash = hashlib.sha256(token.encode()).hexdigest()
+    token = secrets.token_urlsafe(48)
     expires = datetime.now(timezone.utc) + timedelta(days=30)
-    db.create_auth_session(user_id, token_hash, expires.isoformat())
+    db.create_auth_session(user_id, hashlib.sha256(token.encode()).hexdigest(), expires.isoformat())
     return token, expires
 
 
 def authenticate():
-    """Render sign-in/register and return the authenticated user, or stop."""
     db = Database()
     db.initialize()
     manager = _cookie_manager()
@@ -57,54 +62,88 @@ def authenticate():
     if token:
         user = db.user_for_session(hashlib.sha256(token.encode()).hexdigest())
         if user:
-            st.session_state["bitelearner_user"] = user
             return user
 
-    st.session_state.pop("bitelearner_user", None)
     st.title("🍪 Bite Learner")
     st.caption("Your own space to learn, practise and remember.")
-    login_tab, signup_tab = st.tabs(["Log in", "Create account"])
+    login_tab, signup_tab, recovery_tab = st.tabs(["Log in", "Create account", "Forgot password?"])
 
     with login_tab:
         with st.form("account_login"):
-            email = st.text_input("Email address", key="login_email").strip().lower()
-            password = st.text_input("Password", type="password", key="login_password")
+            username = st.text_input("Username").strip()
+            password = st.text_input("Password", type="password")
             submitted = st.form_submit_button("Log in", type="primary")
         if submitted:
-            user = db.get_user_by_email(email)
-            if user and _password_matches(password, user["password_hash"]):
+            user = db.get_user_by_username(username)
+            if user and _matches(password, user["password_hash"]):
                 raw, expiry = _issue_session(db, user["id"])
-                manager[COOKIE_NAME] = raw
-                manager.save()
-                st.session_state["bitelearner_user"] = user
+                manager.set(COOKIE_NAME, raw, expires_at=expiry)
                 st.rerun()
-            st.error("Email or password is incorrect.")
+            st.error("Username or password is incorrect.")
 
     with signup_tab:
         with st.form("account_signup"):
-            name = st.text_input("Your name")
-            email = st.text_input("Email address", key="signup_email").strip().lower()
+            username = st.text_input("Choose a username", key="signup_username").strip()
             password = st.text_input("Create a password", type="password", key="signup_password")
             confirm = st.text_input("Confirm password", type="password")
-            submitted = st.form_submit_button("Create my account", type="primary")
+            st.caption("Choose two questions only you can answer. Avoid answers others could easily guess.")
+            q1 = st.selectbox("Security question 1", QUESTIONS, key="recovery_q1")
+            a1 = st.text_input("Your answer 1", key="recovery_a1")
+            q2_options = [q for q in QUESTIONS if q != q1]
+            q2 = st.selectbox("Security question 2", q2_options, key="recovery_q2")
+            a2 = st.text_input("Your answer 2", key="recovery_a2")
+            submitted = st.form_submit_button("Create account", type="primary")
         if submitted:
-            if not name.strip() or not email or "@" not in email:
-                st.error("Enter your name and a valid email address.")
+            if len(username) < 3 or not all(ch.isalnum() or ch in "._-" for ch in username):
+                st.error("Use a username of at least 3 characters (letters, numbers, dot, underscore or hyphen).")
             elif len(password) < 10:
                 st.error("Use a password with at least 10 characters.")
             elif password != confirm:
                 st.error("The passwords do not match.")
+            elif not a1.strip() or not a2.strip():
+                st.error("Please answer both security questions.")
             else:
                 try:
-                    user_id = db.create_user(name.strip(), email, _password_hash(password))
+                    user_id = db.create_user(username, _hash_secret(password), q1, _hash_secret(a1), q2, _hash_secret(a2))
                     raw, expiry = _issue_session(db, user_id)
-                    manager[COOKIE_NAME] = raw
-                    manager.save()
-                    st.session_state["bitelearner_user"] = {"id": user_id, "name": name.strip(), "email": email}
+                    manager.set(COOKIE_NAME, raw, expires_at=expiry)
                     st.rerun()
                 except ValueError as exc:
                     st.error(str(exc))
-    st.info("Your account keeps your folders, lessons and progress separate from everyone else's.")
+
+    with recovery_tab:
+        username = st.text_input("Username", key="recovery_username").strip()
+        if st.button("Find my account"):
+            user = db.recovery_data(username) if username else None
+            if user:
+                st.session_state["recovery_user_id"] = user["id"]
+                st.session_state["recovery_q1"] = user["recovery_question_1"]
+                st.session_state["recovery_q2"] = user["recovery_question_2"]
+            else:
+                st.error("Account not found.")
+        if st.session_state.get("recovery_user_id"):
+            with st.form("reset_password_form"):
+                st.write(st.session_state["recovery_q1"])
+                answer1 = st.text_input("Answer 1", type="password")
+                st.write(st.session_state["recovery_q2"])
+                answer2 = st.text_input("Answer 2", type="password")
+                new_password = st.text_input("New password", type="password")
+                confirm_new = st.text_input("Confirm new password", type="password")
+                reset = st.form_submit_button("Reset password", type="primary")
+            if reset:
+                record = db.recovery_data_by_id(st.session_state["recovery_user_id"])
+                valid = record and _matches(answer1, record["recovery_answer_hash_1"]) and _matches(answer2, record["recovery_answer_hash_2"])
+                if not valid:
+                    st.error("The answers don't match. Please try again.")
+                elif len(new_password) < 10:
+                    st.error("Use a password with at least 10 characters.")
+                elif new_password != confirm_new:
+                    st.error("The passwords do not match.")
+                else:
+                    db.reset_user_password(record["id"], _hash_secret(new_password))
+                    st.session_state.pop("recovery_user_id", None)
+                    st.success("Password reset. You can now log in.")
+    st.info("Your learning folders and progress belong to your account. You stay signed in on this device.")
     st.stop()
 
 
@@ -114,6 +153,4 @@ def logout():
     if token:
         Database().revoke_auth_session(hashlib.sha256(token.encode()).hexdigest())
     manager.delete(COOKIE_NAME)
-    manager.save()
-    st.session_state.pop("bitelearner_user", None)
     st.rerun()
