@@ -133,9 +133,11 @@ def _invidious_instances():
     return _INVIDIOUS_INSTANCES
 
 
-def _invidious_get(path):
+def _invidious_get(path, preferred_host=None):
     """Fetch a path from a healthy public Invidious instance, with strict host checks."""
     for base in _invidious_instances():
+        if preferred_host and urlparse(base).hostname != preferred_host:
+            continue
         host = urlparse(base).hostname
         try:
             request = Request(
@@ -171,7 +173,7 @@ def _invidious_transcript(video_id):
     # Invidious returns WebVTT when a caption label is selected.
     label = english[0]["label"]
     raw, caption_host = _invidious_get(
-        f"/api/v1/captions/{quote(video_id)}?label={quote(label)}"
+        f"/api/v1/captions/{quote(video_id)}?label={quote(label)}", preferred_host=host
     )
     if caption_host != host:
         # The same caption label should be requested from the instance that listed it.
