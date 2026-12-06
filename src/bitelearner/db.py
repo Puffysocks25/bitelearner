@@ -252,6 +252,8 @@ class Database:
 
     def add_source(self, sid, kind, title, ref, content):
         self._require_user()
+        if not self.conn.execute("SELECT 1 FROM subjects WHERE id=? AND user_id=?", (sid,self.user_id)).fetchone():
+            raise ValueError("That folder does not belong to this account.")
         digest = hashlib.sha256(content.encode()).hexdigest()
         row = self.conn.execute("SELECT id FROM sources WHERE user_id=? AND subject_id=? AND content_hash=?", (self.user_id,sid,digest)).fetchone()
         if row: return row[0]
@@ -265,6 +267,8 @@ class Database:
 
     def save_lessons(self, source_id, lessons):
         self._require_user()
+        if not self.conn.execute("SELECT 1 FROM sources WHERE id=? AND user_id=?", (source_id,self.user_id)).fetchone():
+            raise ValueError("That source does not belong to this account.")
         for item in lessons:
             cur=self.conn.execute("INSERT INTO lessons(user_id,source_id,title,body,source_ref,created_at) VALUES(?,?,?,?,?,?)",
                                   (self.user_id,source_id,item["title"],item["body"],item.get("source_ref","Source"),datetime.now(timezone.utc).isoformat()))
@@ -339,6 +343,8 @@ class Database:
 
     def record_attempt(self,q,answer,correct,xp):
         self._require_user()
+        if not self.conn.execute("SELECT 1 FROM questions WHERE id=? AND user_id=?", (q["id"],self.user_id)).fetchone():
+            raise ValueError("That question does not belong to this account.")
         self.conn.execute("INSERT INTO question_attempts(user_id,question_id,answer,correct,xp,created_at) VALUES(?,?,?,?,?,?)",
                           (self.user_id,q["id"],answer,int(correct),xp,datetime.now(timezone.utc).isoformat()))
         self.conn.commit()
