@@ -64,6 +64,15 @@ with st.sidebar:
     focus = st.selectbox("Focus folder", ["All subjects"] + [s["name"] for s in subjects])
 
 st.title(page)
+PAGE_HELP = {
+    "Today": "Your starting point: continue learning, practise what is due, or explore new material. Nothing is locked.",
+    "Library": "Browse the lessons you have created, organised by folder.",
+    "Add material": "Create a folder or bring in a video, document or notes to make learning bites.",
+    "Progress": "See your XP, practice activity and completed learning.",
+    "Settings": "Manage your learning preferences and replay the getting-started guide."
+}
+with st.popover("What is this page for?"):
+    st.write(PAGE_HELP[page])
 
 if page == "Add material":
     st.write("Add a folder, video, document or your own notes.")
@@ -131,6 +140,8 @@ elif page == "Library":
             st.write(f"Questions: {db.question_count(lesson['id'])}")
 
 elif page == "Today":
+    st.subheader("Make a little progress today")
+    st.write("Pick up where you left off, practise what is due, or explore something new. Your review plan guides you; it never blocks you.")
     due = db.due_reviews()
     weak = db.weak_lessons(focus)
     new = db.new_lessons(focus)
