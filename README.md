@@ -35,7 +35,7 @@ For Streamlit Community Cloud, add these values in the app's Secrets settings. N
 
 ## Current limitations
 
-- YouTube import supports individual videos with available transcripts; playlist expansion is not implemented.
+- YouTube import accepts individual video links and public/unlisted playlists. Playlist videos are processed in order; inaccessible videos are reported without stopping the rest. Caption retrieval tries the transcript API first and yt-dlp subtitle retrieval as a free fallback. YouTube may still block requests from cloud-hosted IP addresses, and videos without accessible captions cannot be imported automatically.
 - The review scheduler currently uses a simple interval progression; the `fsrs` dependency is included but full FSRS card-state integration remains to be completed and must not be represented as active FSRS scheduling.
 - Three-missed-day streak grace, scheduled Telegram notifications, database backup workflow and replay queue are not implemented in this build.
 - The question grader uses conservative text matching; semantic grading is not implemented.
