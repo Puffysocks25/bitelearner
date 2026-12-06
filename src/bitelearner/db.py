@@ -5,8 +5,10 @@ from datetime import datetime, timezone
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users(
- id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE,
- password_hash TEXT NOT NULL, created_at TEXT NOT NULL
+ id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL,
+ recovery_question_1 TEXT NOT NULL, recovery_answer_hash_1 TEXT NOT NULL,
+ recovery_question_2 TEXT NOT NULL, recovery_answer_hash_2 TEXT NOT NULL,
+ tour_completed INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS auth_sessions(
  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, token_hash TEXT NOT NULL UNIQUE,
@@ -77,8 +79,23 @@ class Database:
     def initialize(self):
         # Upgrade the former single-user schema in place without discarding existing content.
         self.conn.execute("""CREATE TABLE IF NOT EXISTS users(
-            id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE,
-            password_hash TEXT NOT NULL, created_at TEXT NOT NULL)""")
+            id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL,
+            recovery_question_1 TEXT NOT NULL, recovery_answer_hash_1 TEXT NOT NULL,
+            recovery_question_2 TEXT NOT NULL, recovery_answer_hash_2 TEXT NOT NULL,
+            tour_completed INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)""")
+        user_cols = {r[1] for r in self.conn.execute("PRAGMA table_info(users)")}
+        if "username" not in user_cols:
+            self.conn.execute("ALTER TABLE users ADD COLUMN username TEXT")
+            if "email" in user_cols:
+                self.conn.execute("UPDATE users SET username=lower(substr(email,1,instr(email,'@')-1)) WHERE username IS NULL")
+        for col, definition in {
+            "recovery_question_1": "TEXT", "recovery_answer_hash_1": "TEXT",
+            "recovery_question_2": "TEXT", "recovery_answer_hash_2": "TEXT",
+            "tour_completed": "INTEGER NOT NULL DEFAULT 0"
+        }.items():
+            if col not in user_cols:
+                self.conn.execute(f"ALTER TABLE users ADD COLUMN {col} {definition}")
+        self.conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username)")
         self.conn.execute("""CREATE TABLE IF NOT EXISTS auth_sessions(
             id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, token_hash TEXT NOT NULL UNIQUE,
             expires_at TEXT NOT NULL, created_at TEXT NOT NULL)""")
@@ -112,22 +129,47 @@ class Database:
         # Existing single-user content is claimed by the first account registered.
         self.conn.commit()
 
-    def create_user(self, name, email, password_hash):
-        if self.conn.execute("SELECT 1 FROM users WHERE email=?", (email,)).fetchone():
-            raise ValueError("An account with that email already exists. Please log in.")
+    def create_user(self, username, password_hash, question1, answer_hash1, question2, answer_hash2):
+        if self.conn.execute("SELECT 1 FROM users WHERE username=? COLLATE NOCASE", (username,)).fetchone():
+            raise ValueError("That username is already taken. Please choose another.")
         now = datetime.now(timezone.utc).isoformat()
-        cur = self.conn.execute("INSERT INTO users(name,email,password_hash,created_at) VALUES(?,?,?,?)", (name,email,password_hash,now))
+        cols = {r[1] for r in self.conn.execute("PRAGMA table_info(users)")}
+        if "email" in cols and any(r[3] for r in self.conn.execute("PRAGMA table_info(users)") if r[1] == "email"):
+            cur = self.conn.execute("""INSERT INTO users(username,email,password_hash,recovery_question_1,recovery_answer_hash_1,recovery_question_2,recovery_answer_hash_2,created_at)
+                VALUES(?,?,?,?,?,?,?,?)""",
+                (username, username.lower()+"@local.invalid", password_hash, question1, answer_hash1, question2, answer_hash2, now))
+        else:
+            cur = self.conn.execute("""INSERT INTO users(username,password_hash,recovery_question_1,recovery_answer_hash_1,recovery_question_2,recovery_answer_hash_2,created_at)
+                VALUES(?,?,?,?,?,?,?)""",
+                (username, password_hash, question1, answer_hash1, question2, answer_hash2, now))
         user_id = cur.lastrowid
-        # Preserve pre-account content by assigning it to the first created account only.
         if self.conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 1:
             for table in ("subjects","sources","ingestion_jobs","lessons","questions","question_attempts","review_cards","study_sessions"):
                 self.conn.execute(f"UPDATE {table} SET user_id=? WHERE user_id IS NULL", (user_id,))
         self.conn.commit()
         return user_id
 
-    def get_user_by_email(self, email):
-        row = self.conn.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
+    def get_user_by_username(self, username):
+        row = self.conn.execute("SELECT * FROM users WHERE username=? COLLATE NOCASE", (username,)).fetchone()
         return dict(row) if row else None
+
+    def recovery_data(self, username):
+        row = self.conn.execute("""SELECT id,recovery_question_1,recovery_answer_hash_1,
+            recovery_question_2,recovery_answer_hash_2 FROM users WHERE username=? COLLATE NOCASE""",(username,)).fetchone()
+        return dict(row) if row else None
+
+    def reset_user_password(self, user_id, password_hash):
+        self.conn.execute("UPDATE users SET password_hash=? WHERE id=?", (password_hash,user_id))
+        self.conn.execute("DELETE FROM auth_sessions WHERE user_id=?", (user_id,))
+        self.conn.commit()
+
+    def tour_completed(self, user_id):
+        row=self.conn.execute("SELECT tour_completed FROM users WHERE id=?",(user_id,)).fetchone()
+        return bool(row and row[0])
+
+    def complete_tour(self, user_id):
+        self.conn.execute("UPDATE users SET tour_completed=1 WHERE id=?",(user_id,))
+        self.conn.commit()
 
     def create_auth_session(self, user_id, token_hash, expires_at):
         self.conn.execute("INSERT INTO auth_sessions(user_id,token_hash,expires_at,created_at) VALUES(?,?,?,?)",
@@ -136,7 +178,7 @@ class Database:
 
     def user_for_session(self, token_hash):
         now = datetime.now(timezone.utc).isoformat()
-        row = self.conn.execute("""SELECT u.id,u.name,u.email FROM users u
+        row = self.conn.execute("""SELECT u.id,u.username FROM users u
             JOIN auth_sessions s ON s.user_id=u.id
             WHERE s.token_hash=? AND s.expires_at>?""", (token_hash,now)).fetchone()
         return dict(row) if row else None
