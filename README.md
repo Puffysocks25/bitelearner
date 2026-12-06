@@ -9,23 +9,24 @@ python -m venv .venv
 source .venv/bin/activate       # Windows: .venv\\Scripts\\activate
 pip install -r requirements.txt
 pip install -e .
-cp .streamlit/secrets.toml.example .streamlit/secrets.toml
-# Edit secrets.toml and set APP_PASSWORD; add GEMINI_API_KEY for AI generation.
+# Create .streamlit/secrets.toml and add your database credentials below.
+# Add GEMINI_API_KEY for AI generation.
 streamlit run app.py
 ```
 
-The app falls back to local SQLite when Turso credentials are not supplied. For Streamlit Cloud, configure secrets in the app settings; do not commit secrets. Telegram credentials are optional. The AI key is optional for local fallback lesson generation.
+Bite Learner now uses individual username/password accounts. For reliable multi-user use on Streamlit Community Cloud, configure the Turso credentials below; local SQLite is intended only for development because its data may be lost on restarts or redeploys. Never commit secrets.
 
 ## Secrets
 
-- `APP_PASSWORD` (required)
+- `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` (required for persistent multi-user deployment)
+- `GEMINI_API_KEY` (optional; enables AI lesson and question generation)
 - `GEMINI_API_KEY` (optional; enables AI lesson and question generation)
 - `GEMINI_MODEL` (optional; defaults to `gemini-2.5-flash`)
 - `APP_TIMEZONE` (defaults to `Asia/Kolkata`)
 - `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` (optional)
 - `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` (optional; notification integration not yet wired into this build)
 
-## Current limitations
+## Accounts and password recovery\n\n- Each person creates an account with a unique username and password; no email address is collected.\n- Account recovery uses two security questions. Both answers are required to reset a password. Passwords and recovery answers are stored as salted PBKDF2 hashes, and repeated failed recovery attempts are temporarily rate-limited.\n- Sign-in sessions last up to 30 days on the current browser. Users can log out from the sidebar.\n- Each account has its own folders, sources, lessons, questions, reviews, attempts, XP and study history.\n- Existing pre-account learning data is assigned to the first account created after the migration. Back up the database before deploying this migration.\n\n## Current limitations
 
 - YouTube import supports individual videos with available transcripts; playlist expansion is not implemented.
 - The review scheduler currently uses a simple interval progression; the `fsrs` dependency is included but full FSRS card-state integration remains to be completed and must not be represented as active FSRS scheduling.
