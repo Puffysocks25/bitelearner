@@ -128,23 +128,6 @@ class Database:
             cols = {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}
             if column.split()[0] not in cols:
                 self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
-        # Scope subject-name uniqueness to each account. Rebuild legacy global UNIQUE(name) table if needed.
-        subject_indexes = list(self.conn.execute("PRAGMA index_list(subjects)"))
-        has_global_name_unique = False
-        for idx in subject_indexes:
-            if idx[2]:
-                cols = [x[2] for x in self.conn.execute("PRAGMA index_info(" + idx[1] + ")")]
-                if cols == ["name"]:
-                    has_global_name_unique = True
-        if has_global_name_unique:
-            self.conn.execute("ALTER TABLE subjects RENAME TO subjects_legacy")
-            self.conn.execute("""CREATE TABLE subjects(
-                id INTEGER PRIMARY KEY, user_id INTEGER, name TEXT NOT NULL,
-                description TEXT DEFAULT '', UNIQUE(user_id,name))""")
-            self.conn.execute("""INSERT INTO subjects(id,user_id,name,description)
-                SELECT id,user_id,name,description FROM subjects_legacy""")
-            self.conn.execute("DROP TABLE subjects_legacy")
-        self.conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_subjects_user_name ON subjects(user_id,name)")
         # Existing single-user content is claimed by the first account registered.
         self.conn.commit()
 
@@ -287,6 +270,7 @@ class Database:
         self._require_user()
         rows=self.conn.execute(f"""SELECT q.*,l.title lesson_title,r.id review_id
             FROM questions q JOIN lessons l ON l.id=q.lesson_id
+            JOIN sources x ON x.id=l.source_id JOIN subjects s ON s.id=x.subject_id
             LEFT JOIN review_cards r ON r.lesson_id=l.id AND r.user_id=q.user_id
             WHERE q.user_id=? AND {where}""",(self.user_id,*args)).fetchall()
         out=[]
@@ -314,11 +298,23 @@ class Database:
         return self.conn.execute(sql+" ORDER BY l.id DESC LIMIT 50",args).fetchall()
 
     def questions_for_lesson(self,lid): return self._question_rows("l.id=?",(lid,))
-    def due_questions(self): return self._question_rows("r.due_at<=?",(datetime.now(timezone.utc).isoformat(),))
-    def weak_questions(self): return self._question_rows("r.lapses>0 ORDER BY r.lapses DESC LIMIT 50")
+    def due_questions(self, focus="All subjects"):
+        where="r.due_at<=?"
+        args=[datetime.now(timezone.utc).isoformat()]
+        if focus!="All subjects": where+=" AND s.name=?"; args.append(focus)
+        return self._question_rows(where,args)
+
+    def weak_questions(self, focus="All subjects"):
+        where="r.lapses>0"
+        args=[]
+        if focus!="All subjects": where+=" AND s.name=?"; args.append(focus)
+        return self._question_rows(where+" ORDER BY r.lapses DESC LIMIT 50",args)
+
     def new_questions(self,focus="All subjects"):
-        if focus=="All subjects": return self._question_rows("q.id NOT IN (SELECT question_id FROM question_attempts WHERE user_id=?) ORDER BY q.id DESC LIMIT 100",(self.user_id,))
-        return self._question_rows("s.name=? AND q.id NOT IN (SELECT question_id FROM question_attempts WHERE user_id=?) ORDER BY q.id DESC LIMIT 100",(focus,self.user_id)) if False else self._question_rows("q.id NOT IN (SELECT question_id FROM question_attempts WHERE user_id=?) AND l.id IN (SELECT l2.id FROM lessons l2 JOIN sources x ON x.id=l2.source_id JOIN subjects s ON s.id=x.subject_id WHERE s.name=? AND l2.user_id=?) ORDER BY q.id DESC LIMIT 100",(self.user_id,focus,self.user_id))
+        where="q.id NOT IN (SELECT question_id FROM question_attempts WHERE user_id=?)"
+        args=[self.user_id]
+        if focus!="All subjects": where+=" AND s.name=?"; args.append(focus)
+        return self._question_rows(where+" ORDER BY q.id DESC LIMIT 100",args)
 
     def record_attempt(self,q,answer,correct,xp):
         self._require_user()
