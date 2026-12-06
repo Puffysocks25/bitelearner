@@ -12,14 +12,22 @@ from bitelearner.auth import authenticate, logout
 
 user = authenticate()
 db = Database(user_id=user["id"])
-db.initialize()
 
 TOUR_STEPS = [
-    ("Today", "Your home base. See what is ready to review and continue learning. Reviews are suggestions, never restrictions."),
-    ("Library", "Your lessons live here, organised by the folders you create."),
-    ("Add material", "Bring in a video, document or your own notes to turn them into learning bites."),
-    ("Progress", "See your learning activity, lessons and XP over time."),
-    ("Settings", "Adjust your preferences and replay this guide whenever you need it."),
+    ("1. Start with something you want to learn",
+     "Open Add material. Choose Video for a YouTube link, File for a PDF/DOCX/TXT/Markdown file, or Notes to paste your own material. "
+     "Choose or create a folder so related topics stay together. Bite Learner turns the material into short lessons and practice questions."),
+    ("2. Read a learning bite",
+     "Open Library and choose a lesson. Read the explanation first. You can return to it whenever you need; nothing disappears after a study session."),
+    ("3. Practise from memory",
+     "Go to Today and select Start a study session. Read each question, answer without looking at the lesson, then choose Check answer. "
+     "You will see whether your answer matched and any explanation saved with that question."),
+    ("4. What 'review' actually means",
+     "A review is a chance to retrieve something you learned earlier, before you forget it. A correct answer moves that question further into the future; "
+     "an incorrect answer marks the lesson as needing more practice and schedules it sooner. The schedule is a helpful guide, not a deadline."),
+    ("5. Track progress — or just keep learning",
+     "Progress shows your XP, answered questions and lesson count. Library keeps your material. Settings lets you replay this guide. "
+     "If your library is empty, start at Add material; review questions appear after you have imported or added learning content."),
 ]
 
 def show_tour():
