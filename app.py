@@ -1,7 +1,6 @@
 import streamlit as st
 from bitelearner.db import Database
 from bitelearner.ingest import extract_upload, youtube_transcript, youtube_playlist_videos, is_youtube_playlist
-from urllib.parse import urlparse, parse_qs
 from bitelearner.learning import generate_lessons, build_session, grade_answer
 from bitelearner.review import schedule_review
 from bitelearner.config import settings
