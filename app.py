@@ -19,7 +19,7 @@ def login():
     st.caption("Small lessons. Strong memory. Learn anything.")
     with st.form("login"):
         password = st.text_input("App password", type="password")
-        submitted = st.form_submit_button("Unlock", type="primary")
+        submitted = st.form_submit_button("Continue", type="primary")
     if submitted:
         import hmac
         if hmac.compare_digest(password, expected):
@@ -39,9 +39,6 @@ with st.sidebar:
     st.divider()
     subjects = db.subjects()
     focus = st.selectbox("Focus folder", ["All subjects"] + [s["name"] for s in subjects])
-    if st.button("Lock app"):
-        st.session_state.authenticated = False
-        st.rerun()
 
 st.title(page)
 
