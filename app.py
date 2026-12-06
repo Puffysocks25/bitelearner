@@ -1,6 +1,7 @@
 import streamlit as st
 from bitelearner.db import Database
-from bitelearner.ingest import extract_upload, youtube_transcript
+from bitelearner.ingest import extract_upload, youtube_transcript, youtube_playlist_videos
+from urllib.parse import urlparse, parse_qs
 from bitelearner.learning import generate_lessons, build_session, grade_answer
 from bitelearner.review import schedule_review
 from bitelearner.config import settings
@@ -100,17 +101,68 @@ if page == "Add material":
         with st.form("video_form"):
             url = st.text_input("YouTube video or playlist URL")
             subject_name = st.selectbox("Save in folder", [s["name"] for s in subjects] or ["General"])
-            if st.form_submit_button("Import video"):
-                with st.spinner("Fetching transcript and creating lessons…"):
-                    try:
-                        text, source_ref = youtube_transcript(url)
-                        sid = db.ensure_subject(subject_name)
-                        source_id = db.add_source(sid, "youtube", url, source_ref, text)
-                        lessons = generate_lessons(text, source_ref)
-                        db.save_lessons(source_id, lessons)
-                        st.success(f"Imported {len(lessons)} lessons.")
-                    except Exception as e:
-                        st.error(f"Import failed: {e}")
+            if st.form_submit_button("Import video or playlist"):
+                if not url.strip():
+                    st.warning("Paste a YouTube video or playlist link first.")
+                else:
+                    is_playlist = bool(parse_qs(urlparse(url.strip()).query).get("list"))
+                    sid = db.ensure_subject(subject_name)
+                    if is_playlist:
+                        try:
+                            videos = youtube_playlist_videos(url.strip())
+                        except Exception as e:
+                            st.error(str(e))
+                        else:
+                            imported = 0
+                            lesson_total = 0
+                            failures = []
+                            progress = st.progress(0, text=f"Found {len(videos)} videos. Starting import…")
+                            for index, video in enumerate(videos, start=1):
+                                try:
+                                    text, source_ref = youtube_transcript(video["url"])
+                                    source_id = db.add_source(
+                                        sid, "youtube", video["url"],
+                                        f"{video['title']} · {source_ref}", text
+                                    )
+                                    lessons = generate_lessons(text, source_ref)
+                                    db.save_lessons(source_id, lessons)
+                                    imported += 1
+                                    lesson_total += len(lessons)
+                                except Exception as e:
+                                    failures.append(f"{video['title']}: {e}")
+                                progress.progress(
+                                    index / len(videos),
+                                    text=f"Processed {index} of {len(videos)} videos…"
+                                )
+                            progress.empty()
+                            if imported:
+                                st.success(
+                                    f"Imported {imported} of {len(videos)} playlist videos "
+                                    f"and created {lesson_total} lessons."
+                                )
+                            if failures:
+                                st.warning(
+                                    f"{len(failures)} video(s) couldn't be imported. "
+                                    "Other videos in the playlist were still processed."
+                                )
+                                with st.expander("See videos that couldn't be imported"):
+                                    for failure in failures:
+                                        st.write("• " + failure)
+                            if not imported:
+                                st.info(
+                                    "No videos could be imported. YouTube may be blocking "
+                                    "transcript requests from the app's hosting server."
+                                )
+                    else:
+                        with st.spinner("Fetching transcript and creating lessons…"):
+                            try:
+                                text, source_ref = youtube_transcript(url.strip())
+                                source_id = db.add_source(sid, "youtube", url.strip(), source_ref, text)
+                                lessons = generate_lessons(text, source_ref)
+                                db.save_lessons(source_id, lessons)
+                                st.success(f"Imported {len(lessons)} lessons.")
+                            except Exception as e:
+                                st.error(str(e))
     with tab_file:
         upload = st.file_uploader("Upload PDF, DOCX, Markdown or TXT", type=["pdf", "docx", "md", "txt"])
         subject_name = st.selectbox("File folder", [s["name"] for s in subjects] or ["General"], key="file_subject")
