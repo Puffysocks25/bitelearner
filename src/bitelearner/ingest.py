@@ -185,20 +185,28 @@ def _invidious_transcript(video_id):
 
 
 def _invidious_playlist(playlist_id):
-    raw, host = _invidious_get(f"/api/v1/playlists/{quote(playlist_id)}")
-    info = json.loads(raw.decode("utf-8", errors="replace"))
     videos = []
     seen = set()
-    for entry in info.get("videos", []) if isinstance(info, dict) else []:
-        video_id = entry.get("videoId") if isinstance(entry, dict) else None
-        if not video_id or video_id in seen:
-            continue
-        seen.add(video_id)
-        videos.append({
-            "id": video_id,
-            "title": entry.get("title") or f"YouTube video {video_id}",
-            "url": f"https://www.youtube.com/watch?v={video_id}",
-        })
+    host = None
+    # The API paginates large playlists. Cap the fallback to avoid runaway imports.
+    for page in range(1, 21):
+        path = f"/api/v1/playlists/{quote(playlist_id)}?page={page}"
+        raw, page_host = _invidious_get(path, preferred_host=host)
+        host = host or page_host
+        info = json.loads(raw.decode("utf-8", errors="replace"))
+        entries = info.get("videos", []) if isinstance(info, dict) else []
+        if not entries:
+            break
+        for entry in entries:
+            video_id = entry.get("videoId") if isinstance(entry, dict) else None
+            if not video_id or video_id in seen:
+                continue
+            seen.add(video_id)
+            videos.append({
+                "id": video_id,
+                "title": entry.get("title") or f"YouTube video {video_id}",
+                "url": f"https://www.youtube.com/watch?v={video_id}",
+            })
     if not videos:
         raise ValueError("The alternative source did not return any playlist videos.")
     return videos
@@ -219,6 +227,9 @@ def _youtube_dlp_transcript(url):
             "subtitlesformat": "json3/vtt/best",
             "outtmpl": str(Path(temp_dir) / "%(id)s.%(ext)s"),
             "overwrites": True,
+            "socket_timeout": 10,
+            "retries": 1,
+            "extractor_retries": 1,
         }
         with yt_dlp.YoutubeDL(options) as ydl:
             info = ydl.extract_info(url, download=True)
