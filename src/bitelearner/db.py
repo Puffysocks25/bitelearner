@@ -99,6 +99,8 @@ class Database:
         self.conn.execute("""CREATE TABLE IF NOT EXISTS auth_sessions(
             id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, token_hash TEXT NOT NULL UNIQUE,
             expires_at TEXT NOT NULL, created_at TEXT NOT NULL)""")
+        self.conn.execute("""CREATE TABLE IF NOT EXISTS recovery_attempts(
+            username TEXT PRIMARY KEY, attempts INTEGER NOT NULL DEFAULT 0, locked_until TEXT)""")
         self.conn.commit()
         existing = {r[0] for r in self.conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         definitions = {
@@ -154,9 +156,32 @@ class Database:
         return dict(row) if row else None
 
     def recovery_data(self, username):
-        row = self.conn.execute("""SELECT id,recovery_question_1,recovery_answer_hash_1,
+        row = self.conn.execute("""SELECT id,username,recovery_question_1,recovery_answer_hash_1,
             recovery_question_2,recovery_answer_hash_2 FROM users WHERE username=? COLLATE NOCASE""",(username,)).fetchone()
         return dict(row) if row else None
+
+    def recovery_data_by_id(self, user_id):
+        row = self.conn.execute("""SELECT id,username,recovery_question_1,recovery_answer_hash_1,
+            recovery_question_2,recovery_answer_hash_2 FROM users WHERE id=?""",(user_id,)).fetchone()
+        return dict(row) if row else None
+
+    def recovery_locked(self, username):
+        row=self.conn.execute("SELECT locked_until FROM recovery_attempts WHERE username=? COLLATE NOCASE",(username,)).fetchone()
+        return bool(row and row[0] and row[0] > datetime.now(timezone.utc).isoformat())
+
+    def record_recovery_failure(self, username):
+        from datetime import timedelta
+        now=datetime.now(timezone.utc)
+        row=self.conn.execute("SELECT attempts FROM recovery_attempts WHERE username=? COLLATE NOCASE",(username,)).fetchone()
+        attempts=(row[0] if row else 0)+1
+        locked=(now+timedelta(minutes=15)).isoformat() if attempts>=5 else None
+        self.conn.execute("""INSERT INTO recovery_attempts(username,attempts,locked_until) VALUES(?,?,?)
+            ON CONFLICT(username) DO UPDATE SET attempts=excluded.attempts,locked_until=excluded.locked_until""",(username,attempts,locked))
+        self.conn.commit()
+
+    def clear_recovery_failures(self, username):
+        self.conn.execute("DELETE FROM recovery_attempts WHERE username=? COLLATE NOCASE",(username,))
+        self.conn.commit()
 
     def reset_user_password(self, user_id, password_hash):
         self.conn.execute("UPDATE users SET password_hash=? WHERE id=?", (password_hash,user_id))
