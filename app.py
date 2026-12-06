@@ -8,39 +8,71 @@ from bitelearner.config import settings
 st.set_page_config(page_title="Bite Learner", page_icon="🍪", layout="wide")
 
 
-def login():
-    expected = settings().get("APP_PASSWORD", "")
-    if not expected:
-        st.error("Set APP_PASSWORD in Streamlit secrets before using this app.")
-        st.stop()
-    if st.session_state.get("authenticated"):
-        return
-    st.title("🍪 Bite Learner")
-    st.caption("Small lessons. Strong memory. Learn anything.")
-    with st.form("login"):
-        password = st.text_input("App password", type="password")
-        submitted = st.form_submit_button("Continue", type="primary")
-    if submitted:
-        import hmac
-        if hmac.compare_digest(password, expected):
-            st.session_state.authenticated = True
-            st.rerun()
-        st.error("Incorrect password")
-    st.stop()
+from bitelearner.auth import authenticate, logout
 
-
-login()
-db = Database()
+user = authenticate()
+db = Database(user_id=user["id"])
 db.initialize()
+
+TOUR_STEPS = [
+    ("Today", "Your home base. See what is ready to review and continue learning. Reviews are suggestions, never restrictions."),
+    ("Library", "Your lessons live here, organised by the folders you create."),
+    ("Add material", "Bring in a video, document or your own notes to turn them into learning bites."),
+    ("Progress", "See your learning activity, lessons and XP over time."),
+    ("Settings", "Adjust your preferences and replay this guide whenever you need it."),
+]
+
+def show_tour():
+    if "tour_step" not in st.session_state:
+        st.session_state.tour_step = 0
+    step = st.session_state.tour_step
+    @st.dialog("Welcome to Bite Learner")
+    def tour_dialog():
+        heading, body = TOUR_STEPS[step]
+        st.caption(f"Getting started · {step + 1} of {len(TOUR_STEPS)}")
+        st.subheader(heading)
+        st.write(body)
+        left, right = st.columns(2)
+        with left:
+            if st.button("Skip tour", use_container_width=True):
+                db.complete_tour(user["id"])
+                st.session_state.pop("tour_step", None)
+                st.rerun()
+        with right:
+            label = "Finish" if step == len(TOUR_STEPS) - 1 else "Next"
+            if st.button(label, type="primary", use_container_width=True):
+                if step == len(TOUR_STEPS) - 1:
+                    db.complete_tour(user["id"])
+                    st.session_state.pop("tour_step", None)
+                else:
+                    st.session_state.tour_step = step + 1
+                st.rerun()
+    tour_dialog()
+
+if not db.tour_completed(user["id"]) or st.session_state.get("replay_tour"):
+    st.session_state.pop("replay_tour", None)
+    show_tour()
 
 with st.sidebar:
     st.title("🍪 Bite Learner")
+    st.caption("Signed in as " + user["username"])
     page = st.radio("Navigate", ["Today", "Library", "Add material", "Progress", "Settings"])
+    if st.button("Log out", use_container_width=True):
+        logout()
     st.divider()
     subjects = db.subjects()
     focus = st.selectbox("Focus folder", ["All subjects"] + [s["name"] for s in subjects])
 
 st.title(page)
+PAGE_HELP = {
+    "Today": "Your starting point: continue learning, practise what is due, or explore new material. Nothing is locked.",
+    "Library": "Browse the lessons you have created, organised by folder.",
+    "Add material": "Create a folder or bring in a video, document or notes to make learning bites.",
+    "Progress": "See your XP, practice activity and completed learning.",
+    "Settings": "Manage your learning preferences and replay the getting-started guide."
+}
+with st.popover("What is this page for?"):
+    st.write(PAGE_HELP[page])
 
 if page == "Add material":
     st.write("Add a folder, video, document or your own notes.")
@@ -108,11 +140,13 @@ elif page == "Library":
             st.write(f"Questions: {db.question_count(lesson['id'])}")
 
 elif page == "Today":
+    st.subheader("Make a little progress today")
+    st.write("Pick up where you left off, practise what is due, or explore something new. Your review plan guides you; it never blocks you.")
     due = db.due_reviews()
     weak = db.weak_lessons(focus)
     new = db.new_lessons(focus)
-    count = st.segmented_control("Round size", [15, 20, 25], default=15)
-    if st.button("Build today's round", type="primary"):
+    count = st.segmented_control("Questions in this study session", [15, 20, 25], default=15)
+    if st.button("Start a study session", type="primary"):
         deck = build_session(db, focus, int(count or 15))
         st.session_state.deck = deck
         st.session_state.position = 0
@@ -123,9 +157,9 @@ elif page == "Today":
     if deck:
         pos = st.session_state.position
         if pos >= len(deck):
-            st.success("Round complete! Nice work.")
+            st.success("Study session complete! Nice work.")
             st.metric("XP earned", sum(a["xp"] for a in st.session_state.session_answers))
-            if st.button("Finish round"):
+            if st.button("Finish session"):
                 db.log_session(len(deck), sum(a["xp"] for a in st.session_state.session_answers))
                 st.session_state.pop("deck", None)
                 st.rerun()
@@ -154,7 +188,7 @@ elif page == "Today":
                 correct, explanation, _ = st.session_state.last_result
                 st.info(("Correct!" if correct else "Not quite. Review this concept.") + ("\n\n" + explanation if explanation else ""))
     else:
-        st.info("Build a round to start learning. Your reviews and new material will be interleaved.")
+        st.info("Start a study session whenever you are ready. Reviews are suggestions; you can always explore new lessons.")
 
 elif page == "Progress":
     stats = db.stats()
@@ -166,6 +200,10 @@ elif page == "Progress":
     st.dataframe(db.recent_activity(), use_container_width=True, hide_index=True)
 
 elif page == "Settings":
+    st.subheader("Your learning space")
+    if st.button("Replay the getting-started tour"):
+        st.session_state.replay_tour = True
+        st.rerun()
     st.write("**AI model:**", settings().get("GEMINI_MODEL", "gemini-2.5-flash"))
     st.write("**Timezone:**", settings().get("APP_TIMEZONE", "Asia/Kolkata"))
     st.caption("Telegram notifications are optional and are configured through Streamlit secrets.")
