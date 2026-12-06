@@ -67,7 +67,7 @@ class Database:
             cfg = settings()
             if cfg.get("TURSO_DATABASE_URL") and cfg.get("TURSO_AUTH_TOKEN"):
                 import libsql
-                self.conn = libsql.connect("bitelearner-local.db", sync_url=cfg["TURSO_DATABASE_URL"], auth_token=cfg["TURSO_AUTH_TOKEN"])
+                self.conn = libsql.connect(database=cfg["TURSO_DATABASE_URL"], auth_token=cfg["TURSO_AUTH_TOKEN"])
                 self.remote = True
         except Exception:
             self.conn = None
@@ -154,7 +154,17 @@ class Database:
             raise ValueError("That username is already taken. Please choose another.")
         now = datetime.now(timezone.utc).isoformat()
         cols = {r[1] for r in self.conn.execute("PRAGMA table_info(users)")}
-        if "email" in cols and any(r[3] for r in self.conn.execute("PRAGMA table_info(users)") if r[1] == "email"):
+        legacy_name = "name" in cols
+        legacy_email = "email" in cols
+        if legacy_name and legacy_email:
+            cur = self.conn.execute("""INSERT INTO users(username,name,email,password_hash,recovery_question_1,recovery_answer_hash_1,recovery_question_2,recovery_answer_hash_2,created_at)
+                VALUES(?,?,?,?,?,?,?,?,?)""",
+                (username, username, username.lower()+"@local.invalid", password_hash, question1, answer_hash1, question2, answer_hash2, now))
+        elif legacy_name:
+            cur = self.conn.execute("""INSERT INTO users(username,name,password_hash,recovery_question_1,recovery_answer_hash_1,recovery_question_2,recovery_answer_hash_2,created_at)
+                VALUES(?,?,?,?,?,?,?,?)""",
+                (username, username, password_hash, question1, answer_hash1, question2, answer_hash2, now))
+        elif legacy_email:
             cur = self.conn.execute("""INSERT INTO users(username,email,password_hash,recovery_question_1,recovery_answer_hash_1,recovery_question_2,recovery_answer_hash_2,created_at)
                 VALUES(?,?,?,?,?,?,?,?)""",
                 (username, username.lower()+"@local.invalid", password_hash, question1, answer_hash1, question2, answer_hash2, now))
