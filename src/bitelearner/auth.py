@@ -58,6 +58,13 @@ def _issue_session(db, user_id):
 def authenticate():
     db = Database()
     db.initialize()
+
+    # Keep the current Streamlit session authenticated while the browser cookie
+    # component finishes writing/reading its persistent cookie.
+    session_user = st.session_state.get("bitelearner_authenticated_user")
+    if session_user:
+        return session_user
+
     manager = _cookie_manager()
     token = manager.get(COOKIE_NAME)
     if token:
@@ -80,6 +87,9 @@ def authenticate():
             user = db.get_user_by_username(username)
             if user and _matches(password, user["password_hash"]):
                 raw, expiry = _issue_session(db, user["id"])
+                st.session_state["bitelearner_authenticated_user"] = {
+                    "id": user["id"], "username": user["username"]
+                }
                 manager.set(COOKIE_NAME, raw, expires_at=expiry, secure=True, same_site="strict", key="set_bitelearner_session")
                 st.rerun()
             st.error("Username or password is incorrect.")
@@ -109,6 +119,9 @@ def authenticate():
                 try:
                     user_id = db.create_user(username, _hash_secret(password), q1, _hash_answer(a1), q2, _hash_answer(a2))
                     raw, expiry = _issue_session(db, user_id)
+                    st.session_state["bitelearner_authenticated_user"] = {
+                        "id": user_id, "username": username
+                    }
                     manager.set(COOKIE_NAME, raw, expires_at=expiry, secure=True, same_site="strict", key="set_bitelearner_session")
                     st.rerun()
                 except ValueError as exc:
@@ -162,6 +175,7 @@ def authenticate():
 
 
 def logout():
+    st.session_state.pop("bitelearner_authenticated_user", None)
     manager = _cookie_manager()
     token = manager.get(COOKIE_NAME)
     if token:
