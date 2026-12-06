@@ -14,12 +14,12 @@ def extract_upload(upload):
         doc = fitz.open(stream=data, filetype="pdf")
         parts = []
         for i, page in enumerate(doc):
-            parts.append(f"[Page {i + 1}]\\n{page.get_text()}")
-        return "\\n\\n".join(parts), f"PDF pages 1-{len(doc)}"
+            parts.append(f"[Page {i + 1}]\n{page.get_text()}")
+        return "\n\n".join(parts), f"PDF pages 1-{len(doc)}"
     if name.endswith(".docx"):
         from docx import Document
         doc = Document(BytesIO(data))
-        return "\\n".join(p.text for p in doc.paragraphs), "DOCX paragraphs"
+        return "\n".join(p.text for p in doc.paragraphs), "DOCX paragraphs"
     return data.decode("utf-8", errors="replace"), "Text file"
 
 
@@ -63,12 +63,12 @@ def _read_subtitle_file(path):
             text = text.strip()
             if text:
                 lines.append(f"{_format_timestamp(event.get('tStartMs', 0) / 1000)} {text}")
-        return "\\n".join(lines)
+        return "\n".join(lines)
 
     lines = []
     current_time = 0
     for line in raw.splitlines():
-        line = line.strip().lstrip("\\ufeff")
+        line = line.strip().lstrip("\ufeff")
         if not line or line.upper().startswith(("WEBVTT", "NOTE", "STYLE", "REGION")):
             continue
         if "-->" in line:
@@ -85,7 +85,7 @@ def _read_subtitle_file(path):
         line = unescape(line).strip()
         if line:
             lines.append(f"{_format_timestamp(current_time)} {line}")
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 def _youtube_dlp_transcript(url):
@@ -113,7 +113,7 @@ def _youtube_dlp_transcript(url):
         for path in files:
             text = _read_subtitle_file(str(path))
             if text.strip():
-                return text, f"YouTube captions via yt-dlp ({info.get('id', 'video')})"
+                return text, f"YouTube captions via yt-dlp ({(info or {}).get('id', 'video')})"
         requested = (info or {}).get("requested_subtitles") or {}
         for subtitle in requested.values():
             data = subtitle.get("data")
@@ -139,7 +139,7 @@ def youtube_transcript(url):
         from youtube_transcript_api import YouTubeTranscriptApi
         transcript = YouTubeTranscriptApi().fetch(video_id)
         snippets = transcript.to_raw_data()
-        text = "\\n".join(
+        text = "\n".join(
             f"{_format_timestamp(s.get('start', 0))} {s.get('text', '')}"
             for s in snippets if s.get("text")
         )
