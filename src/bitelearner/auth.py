@@ -22,10 +22,7 @@ QUESTIONS = [
 
 
 def _cookie_manager():
-    manager = stx.CookieManager(key="bitelearner_cookie_manager")
-    if not manager.ready():
-        st.stop()
-    return manager
+    return stx.CookieManager(key="bitelearner_cookie_manager")
 
 
 def _normalise(value):
@@ -34,14 +31,18 @@ def _normalise(value):
 
 def _hash_secret(value, salt=None):
     salt = salt or secrets.token_bytes(16)
-    digest = hashlib.pbkdf2_hmac("sha256", _normalise(value).encode(), salt, 310000)
+    digest = hashlib.pbkdf2_hmac("sha256", value.encode("utf-8"), salt, 310000)
     return salt.hex() + "$" + digest.hex()
 
 
-def _matches(value, encoded):
+def _hash_answer(value):
+    return _hash_secret(_normalise(value))
+
+
+def _matches(value, encoded, normalise=False):
     try:
         salt_hex, expected = encoded.split("$", 1)
-        actual = _hash_secret(value, bytes.fromhex(salt_hex)).split("$", 1)[1]
+        actual = _hash_secret(_normalise(value) if normalise else value, bytes.fromhex(salt_hex)).split("$", 1)[1]
         return hmac.compare_digest(actual, expected)
     except (ValueError, TypeError, AttributeError):
         return False
@@ -104,7 +105,7 @@ def authenticate():
                 st.error("Please answer both security questions.")
             else:
                 try:
-                    user_id = db.create_user(username, _hash_secret(password), q1, _hash_secret(a1), q2, _hash_secret(a2))
+                    user_id = db.create_user(username, _hash_secret(password), q1, _hash_answer(a1), q2, _hash_answer(a2))
                     raw, expiry = _issue_session(db, user_id)
                     manager.set(COOKIE_NAME, raw, expires_at=expiry)
                     st.rerun()
@@ -138,7 +139,7 @@ def authenticate():
                 record = db.recovery_data_by_id(st.session_state["recovery_user_id"])
                 username_for_recovery = record["username"] if record else st.session_state.get("recovery_username", "")
                 locked = db.recovery_locked(username_for_recovery)
-                valid = record and not locked and _matches(answer1, record["recovery_answer_hash_1"]) and _matches(answer2, record["recovery_answer_hash_2"])
+                valid = record and not locked and _matches(answer1, record["recovery_answer_hash_1"], normalise=True) and _matches(answer2, record["recovery_answer_hash_2"], normalise=True)
                 if locked:
                     st.error("Too many recovery attempts. Please wait 15 minutes before trying again.")
                 elif not valid:
