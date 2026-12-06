@@ -337,6 +337,18 @@ class Database:
         if self.user_id is None:
             raise RuntimeError("Set Database(user_id=...) before accessing personal learning data.")
 
+    def onboarding_snapshot(self):
+        """Return the user's learning stage using their actual saved activity."""
+        self._require_user()
+        row = self.conn.execute("""
+            SELECT
+                (SELECT COUNT(*) FROM subjects WHERE user_id=?) AS folders,
+                (SELECT COUNT(*) FROM sources WHERE user_id=?) AS sources,
+                (SELECT COUNT(*) FROM lessons WHERE user_id=?) AS lessons,
+                (SELECT COUNT(*) FROM question_attempts WHERE user_id=?) AS attempts
+        """, (self.user_id, self.user_id, self.user_id, self.user_id)).fetchone()
+        return {"folders": row[0], "sources": row[1], "lessons": row[2], "attempts": row[3]}
+
     def subjects(self):
         self._require_user()
         return [dict(r) for r in self.conn.execute("SELECT * FROM subjects WHERE user_id=? ORDER BY name",(self.user_id,))]
