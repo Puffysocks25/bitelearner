@@ -121,7 +121,7 @@ def _youtube_dlp_transcript(url):
                 # Some yt-dlp extractors return subtitle contents without a file.
                 text = re.sub(r"<[^>]+>", "", unescape(data)).strip()
                 if text:
-                    return text, f"YouTube captions via yt-dlp ({info.get('id', 'video')})"
+                    return text, f"YouTube captions via yt-dlp ({(info or {}).get('id', 'video')})"
     raise ValueError("No English captions could be retrieved for this video.")
 
 
