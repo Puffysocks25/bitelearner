@@ -252,7 +252,7 @@ class Database:
                               (self.user_id,lid,datetime.now(timezone.utc).isoformat()))
             for q in item.get("questions",[]):
                 self.conn.execute("INSERT INTO questions(user_id,lesson_id,kind,prompt,answer,choices,explanation) VALUES(?,?,?,?,?,?,?)",
-                                  (self.user_id,lid,q.get("kind","short"),q["prompt"],"\n".join(q.get("choices",[])),q["answer"],q.get("explanation","")))
+                                  (self.user_id,lid,q.get("kind","short"),q["prompt"],q["answer"],"\n".join(q.get("choices",[])),q.get("explanation","")))
         self.conn.commit()
 
     def lessons(self, focus="All subjects"):
