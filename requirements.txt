@@ -1,4 +1,5 @@
 streamlit>=1.40
+extra-streamlit-components>=0.1.71
 -e .
 google-genai>=1.0
 youtube-transcript-api>=1.0
