@@ -90,10 +90,10 @@ def authenticate():
             password = st.text_input("Create a password", type="password", key="signup_password")
             confirm = st.text_input("Confirm password", type="password")
             st.caption("Choose two questions only you can answer. Avoid answers others could easily guess.")
-            q1 = st.selectbox("Security question 1", QUESTIONS, key="recovery_q1")
+            q1 = st.selectbox("Security question 1", QUESTIONS, key="signup_q1")
             a1 = st.text_input("Your answer 1", key="recovery_a1")
             q2_options = [q for q in QUESTIONS if q != q1]
-            q2 = st.selectbox("Security question 2", q2_options, key="recovery_q2")
+            q2 = st.selectbox("Security question 2", q2_options, key="signup_q2")
             a2 = st.text_input("Your answer 2", key="recovery_a2")
             submitted = st.form_submit_button("Create account", type="primary")
         if submitted:
@@ -109,7 +109,7 @@ def authenticate():
                 try:
                     user_id = db.create_user(username, _hash_secret(password), q1, _hash_answer(a1), q2, _hash_answer(a2))
                     raw, expiry = _issue_session(db, user_id)
-                    manager.set(COOKIE_NAME, raw, expires_at=expiry)
+                    manager.set(COOKIE_NAME, raw, expires_at=expiry, secure=True, same_site="strict", key="set_bitelearner_session")
                     st.rerun()
                 except ValueError as exc:
                     st.error(str(exc))
