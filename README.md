@@ -1,6 +1,6 @@
 # Bite Learner 🍪
 
-A Streamlit learning workspace for turning videos, documents and notes into small lessons, quizzes and review sessions.
+A Streamlit learning workspace for turning videos, documents and notes into small lessons, quizzes and study sessions.
 
 ## Run locally
 
@@ -9,24 +9,31 @@ python -m venv .venv
 source .venv/bin/activate       # Windows: .venv\\Scripts\\activate
 pip install -r requirements.txt
 pip install -e .
-# Create .streamlit/secrets.toml and add your database credentials below.
-# Add GEMINI_API_KEY for AI generation.
+mkdir -p .streamlit
+# Create .streamlit/secrets.toml and add the credentials below.
 streamlit run app.py
 ```
 
-Bite Learner now uses individual username/password accounts. For reliable multi-user use on Streamlit Community Cloud, configure the Turso credentials below; local SQLite is intended only for development because its data may be lost on restarts or redeploys. Never commit secrets.
-
 ## Secrets
 
-- `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` (required for persistent multi-user deployment)
-- `GEMINI_API_KEY` (optional; enables AI lesson and question generation)
-- `GEMINI_API_KEY` (optional; enables AI lesson and question generation)
-- `GEMINI_MODEL` (optional; defaults to `gemini-2.5-flash`)
-- `APP_TIMEZONE` (defaults to `Asia/Kolkata`)
-- `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` (optional)
-- `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` (optional; notification integration not yet wired into this build)
+- `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` — required for persistent multi-user deployment.
+- `GEMINI_API_KEY` — optional; enables AI lesson and question generation.
+- `GEMINI_MODEL` — optional; defaults to `gemini-2.5-flash`.
+- `APP_TIMEZONE` — optional; defaults to `Asia/Kolkata`.
+- `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` — optional; notification integration is not yet wired into this build.
 
-## Accounts and password recovery\n\n- Each person creates an account with a unique username and password; no email address is collected.\n- Account recovery uses two security questions. Both answers are required to reset a password. Passwords and recovery answers are stored as salted PBKDF2 hashes, and repeated failed recovery attempts are temporarily rate-limited.\n- Sign-in sessions last up to 30 days on the current browser. Users can log out from the sidebar.\n- Each account has its own folders, sources, lessons, questions, reviews, attempts, XP and study history.\n- Existing pre-account learning data is assigned to the first account created after the migration. Back up the database before deploying this migration.\n\n## Current limitations
+For Streamlit Community Cloud, add these values in the app's Secrets settings. Never commit secrets. The app falls back to local SQLite when Turso credentials are absent; local storage is for development only because it may be lost on restarts or redeploys.
+
+## Accounts and password recovery
+
+- Each person creates an account with a unique username and password. No email address is collected.
+- Account recovery uses two security questions. Both answers are required to reset a password.
+- Passwords and recovery answers are stored as salted PBKDF2 hashes. Repeated failed recovery attempts are temporarily rate-limited.
+- Sign-in sessions last up to 30 days on the current browser. Users can log out from the sidebar.
+- Each account has its own folders, sources, lessons, questions, reviews, attempts, XP and study history.
+- Existing pre-account learning data is assigned to the first account created after the migration. Back up the database before deploying this migration.
+
+## Current limitations
 
 - YouTube import supports individual videos with available transcripts; playlist expansion is not implemented.
 - The review scheduler currently uses a simple interval progression; the `fsrs` dependency is included but full FSRS card-state integration remains to be completed and must not be represented as active FSRS scheduling.
