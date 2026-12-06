@@ -56,6 +56,92 @@ CREATE TABLE IF NOT EXISTS study_sessions(
 """
 
 
+class _CompatRow:
+    """SQLite-Row-like wrapper for libsql tuple results."""
+
+    def __init__(self, columns, values):
+        self._columns = tuple(columns)
+        self._values = tuple(values)
+        self._index = {name: i for i, name in enumerate(self._columns)}
+
+    def __getitem__(self, key):
+        if isinstance(key, str):
+            key = self._index[key]
+        return self._values[key]
+
+    def __iter__(self):
+        return iter(self._values)
+
+    def __len__(self):
+        return len(self._values)
+
+    def keys(self):
+        return list(self._columns)
+
+
+class _CompatCursor:
+    """Expose libsql cursor rows using sqlite3.Row-compatible access."""
+
+    def __init__(self, cursor):
+        self._cursor = cursor
+        description = cursor.description or ()
+        self._columns = [column[0] for column in description]
+
+    @property
+    def lastrowid(self):
+        return self._cursor.lastrowid
+
+    @property
+    def rowcount(self):
+        return self._cursor.rowcount
+
+    @property
+    def description(self):
+        return self._cursor.description
+
+    def _wrap(self, row):
+        return _CompatRow(self._columns, row) if row is not None else None
+
+    def fetchone(self):
+        return self._wrap(self._cursor.fetchone())
+
+    def fetchall(self):
+        return [self._wrap(row) for row in self._cursor.fetchall()]
+
+    def fetchmany(self, size=None):
+        rows = self._cursor.fetchmany() if size is None else self._cursor.fetchmany(size)
+        return [self._wrap(row) for row in rows]
+
+    def __iter__(self):
+        while True:
+            row = self.fetchone()
+            if row is None:
+                break
+            yield row
+
+
+class _LibsqlCompatConnection:
+    """Adapt libsql's tuple rows to the sqlite3.Row interface used by the app."""
+
+    def __init__(self, connection):
+        self._connection = connection
+
+    def execute(self, sql, parameters=()):
+        return _CompatCursor(self._connection.execute(sql, parameters))
+
+    def executemany(self, sql, parameters):
+        return _CompatCursor(self._connection.executemany(sql, parameters))
+
+    def commit(self):
+        return self._connection.commit()
+
+    def rollback(self):
+        return self._connection.rollback()
+
+    def close(self):
+        return self._connection.close()
+
+
 class Database:
     def __init__(self, path=None, user_id=None):
         self.path = path or "bitelearner.db"
@@ -67,13 +153,15 @@ class Database:
             cfg = settings()
             if cfg.get("TURSO_DATABASE_URL") and cfg.get("TURSO_AUTH_TOKEN"):
                 import libsql
-                self.conn = libsql.connect(database=cfg["TURSO_DATABASE_URL"], auth_token=cfg["TURSO_AUTH_TOKEN"])
+                raw_conn = libsql.connect(database=cfg["TURSO_DATABASE_URL"], auth_token=cfg["TURSO_AUTH_TOKEN"])
+                self.conn = _LibsqlCompatConnection(raw_conn)
                 self.remote = True
         except Exception:
             self.conn = None
         if self.conn is None:
             self.conn = sqlite3.connect(self.path, check_same_thread=False)
-        self.conn.row_factory = sqlite3.Row
+        if not self.remote:
+            self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys=ON")
 
     def initialize(self):
