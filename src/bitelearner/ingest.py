@@ -19,16 +19,62 @@ def extract_upload(upload):
 
 
 def youtube_transcript(url):
-    parsed=urlparse(url)
-    if "youtu.be" in parsed.netloc: video_id=parsed.path.strip("/")
-    else: video_id=parse_qs(parsed.query).get("v",[None])[0]
-    if not video_id: raise ValueError("Could not identify a YouTube video ID. For now, import videos individually; playlist URLs are not yet supported.")
+    parsed = urlparse(url.strip())
+    host = parsed.netloc.lower().removeprefix("www.")
+    query = parse_qs(parsed.query)
+
+    # Playlists are not supported yet; explain that before trying transcript lookup.
+    if "list" in query or parsed.path.rstrip("/").endswith("/playlist"):
+        raise ValueError(
+            "Playlist links aren't supported yet. Open the playlist, choose one video, "
+            "and paste that video's link instead."
+        )
+
+    if host == "youtu.be":
+        video_id = parsed.path.strip("/").split("/")[0]
+    elif host in {"youtube.com", "m.youtube.com", "youtube-nocookie.com"}:
+        video_id = query.get("v", [None])[0]
+    else:
+        video_id = None
+
+    if not video_id:
+        raise ValueError(
+            "That doesn't look like a YouTube video link. Paste the URL of one video, "
+            "not a channel or playlist."
+        )
+
     from youtube_transcript_api import YouTubeTranscriptApi
-    api=YouTubeTranscriptApi()
+    api = YouTubeTranscriptApi()
     try:
-        transcript=api.fetch(video_id)
-        snippets=transcript.to_raw_data()
+        transcript = api.fetch(video_id)
+        snippets = transcript.to_raw_data()
     except Exception as e:
-        raise ValueError(f"Transcript unavailable for this video: {e}")
-    text="\n".join(f"[{int(s['start']//60):02d}:{int(s['start']%60):02d}] {s['text']}" for s in snippets)
+        detail = str(e).lower()
+        error_type = type(e).__name__.lower()
+        if any(term in detail or term in error_type for term in (
+            "ipblocked", "requestblocked", "blocking requests", "blocked requests"
+        )):
+            raise ValueError(
+                "YouTube is blocking transcript requests from Bite Learner's hosting "
+                "server. This is a hosting restriction, so retrying here may not help. "
+                "For now, download or copy the video's transcript and add it in the "
+                "Notes tab, or upload it as a TXT file."
+            ) from None
+        if any(term in detail or term in error_type for term in (
+            "transcriptsdisabled", "transcriptdisabled", "no transcript", "notranscript"
+        )):
+            raise ValueError(
+                "This video doesn't appear to have an accessible transcript. "
+                "Try another video with captions, or paste your notes in the Notes tab."
+            ) from None
+        raise ValueError(
+            "Bite Learner couldn't retrieve this video's transcript. The video may not "
+            "have captions available, or YouTube may be temporarily limiting access. "
+            "Try another video, or add the transcript or your notes in the Notes tab."
+        ) from None
+
+    text = "\\n".join(
+        f"[{int(s['start']//60):02d}:{int(s['start']%60):02d}] {s['text']}"
+        for s in snippets
+    )
     return text, f"YouTube video {video_id}; timestamps retained"
