@@ -56,14 +56,14 @@ def show_tour():
                 st.rerun()
     tour_dialog()
 
-if not db.tour_completed(user["id"]) or st.session_state.get("replay_tour"):
+if st.session_state.get("replay_tour"):
     st.session_state.pop("replay_tour", None)
     show_tour()
 
 with st.sidebar:
     st.title("🍪 Bite Learner")
     st.caption("Signed in as " + user["username"])
-    page = st.radio("Navigate", ["Today", "Library", "Add material", "Progress", "Settings"])
+    page = st.radio("Navigate", ["Today", "Library", "Add material", "Progress", "Settings"], key="main_navigation")
     if st.button("Log out", use_container_width=True):
         logout()
     st.divider()
@@ -147,55 +147,98 @@ elif page == "Library":
             st.write(f"Questions: {db.question_count(lesson['id'])}")
 
 elif page == "Today":
-    st.subheader("Make a little progress today")
-    st.write("Pick up where you left off, practise what is due, or explore something new. Your review plan guides you; it never blocks you.")
-    due = db.due_reviews()
-    weak = db.weak_lessons(focus)
-    new = db.new_lessons(focus)
-    count = st.segmented_control("Questions in this study session", [15, 20, 25], default=15)
-    if st.button("Start a study session", type="primary"):
-        deck = build_session(db, focus, int(count or 15))
-        st.session_state.deck = deck
-        st.session_state.position = 0
-        st.session_state.session_answers = []
-        st.rerun()
-    st.caption(f"Ready to mix {len(due)} due reviews, {len(weak)} weak lessons and {len(new)} new lessons.")
+    snapshot = db.onboarding_snapshot()
     deck = st.session_state.get("deck", [])
-    if deck:
-        pos = st.session_state.position
-        if pos >= len(deck):
-            st.success("Study session complete! Nice work.")
-            st.metric("XP earned", sum(a["xp"] for a in st.session_state.session_answers))
-            if st.button("Finish session"):
-                db.log_session(len(deck), sum(a["xp"] for a in st.session_state.session_answers))
-                st.session_state.pop("deck", None)
+
+    # First-time experience: help the user create a learning space before
+    # showing study, practice, or review controls.
+    if snapshot["folders"] == 0:
+        st.subheader("What would you like to learn?")
+        st.write("Start with a topic. You can add a video, document or your own notes to it next.")
+        st.markdown("### Create your first folder")
+        with st.form("first_folder_form"):
+            first_folder = st.text_input("What topic do you want to learn?", placeholder="e.g. Python, Biology, English")
+            first_description = st.text_input("Optional: what would you like to focus on?")
+            create_first_folder = st.form_submit_button("Create my first folder", type="primary")
+        if create_first_folder:
+            if first_folder.strip():
+                db.add_subject(first_folder.strip(), first_description.strip())
+                st.session_state["main_navigation"] = "Add material"
                 st.rerun()
-        else:
-            q = deck[pos]
-            st.progress((pos + 1) / len(deck), text=f"Question {pos + 1} of {len(deck)} · Combo {st.session_state.get('combo', 0)}")
-            st.subheader(q["prompt"])
-            if q["kind"] == "mcq" and q.get("choices"):
-                answer = st.radio("Choose an answer", q["choices"], key=f"ans_{pos}")
             else:
-                answer = st.text_area("Your answer", key=f"ans_{pos}")
-            if st.button("Check answer", type="primary"):
-                correct = grade_answer(q, answer)
-                combo = st.session_state.get("combo", 0)
-                combo = combo + 1 if correct else 0
-                st.session_state.combo = combo
-                xp = (10 + min(combo, 5) * 2) if correct else 0
-                db.record_attempt(q, answer, correct, xp)
-                if q.get("review_id"):
-                    schedule_review(db, q["review_id"], correct)
-                st.session_state.session_answers.append({"correct": correct, "xp": xp})
-                st.session_state.last_result = (correct, q.get("explanation", ""), answer)
-                st.session_state.position += 1
-                st.rerun()
-            if st.session_state.get("last_result"):
-                correct, explanation, _ = st.session_state.last_result
-                st.info(("Correct!" if correct else "Not quite. Review this concept.") + ("\n\n" + explanation if explanation else ""))
+                st.warning("Enter a topic name to create your folder.")
+
+    elif snapshot["sources"] == 0:
+        st.subheader("Your folder is ready")
+        st.write("Now add something you want to learn. Bite Learner can turn a YouTube video, a document or your own notes into short lessons.")
+        if st.button("Add learning material", type="primary):
+            st.session_state["main_navigation"] = "Add material"
+            st.rerun()
+
+    elif snapshot["lessons"] == 0:
+        st.subheader("Your learning material is here")
+        st.write("There aren't any lessons ready yet. Add or import material to create your first learning bites.")
+        if st.button("Go to Add material", type="primary"):
+            st.session_state["main_navigation"] = "Add material"
+            st.rerun()
+
     else:
-        st.info("Start a study session whenever you are ready. Reviews are suggestions; you can always explore new lessons.")
+        st.subheader("Welcome back" if snapshot["attempts"] else "Your first lessons are ready")
+        if snapshot["attempts"]:
+            st.write("Continue learning, or practise something you've studied before.")
+        else:
+            st.write("Choose a lesson and start learning. You can practise it afterwards to help remember it.")
+        if snapshot["attempts"]:
+            due = db.due_reviews()
+            weak = db.weak_lessons(focus)
+            st.caption(f"{len(due)} lessons ready to revisit · {len(weak)} lessons to practise more")
+        count = st.segmented_control("Questions in this practice session", [5, 10, 15], default=5)
+        if st.button("Start learning" if not snapshot["attempts"] else "Start a practice session", type="primary"):
+            deck = build_session(db, focus, int(count or 5))
+            if not deck:
+                st.info("There are no practice questions available yet. Open your Library to read a lesson first.")
+            else:
+                st.session_state.deck = deck
+                st.session_state.position = 0
+                st.session_state.session_answers = []
+                st.session_state.pop("last_result", None)
+                st.rerun()
+
+        deck = st.session_state.get("deck", [])
+        if deck:
+            pos = st.session_state.position
+            if pos >= len(deck):
+                st.success("You've finished this practice session. Nice work!")
+                st.metric("XP earned", sum(a["xp"] for a in st.session_state.session_answers))
+                if st.button("Finish session"):
+                    db.log_session(len(deck), sum(a["xp"] for a in st.session_state.session_answers))
+                    st.session_state.pop("deck", None)
+                    st.session_state.pop("last_result", None)
+                    st.rerun()
+            else:
+                q = deck[pos]
+                st.progress((pos + 1) / len(deck), text=f"Question {pos + 1} of {len(deck)}")
+                st.subheader(q["prompt"])
+                if q["kind"] == "mcq" and q.get("choices"):
+                    answer = st.radio("Choose an answer", q["choices"], key=f"ans_{pos}")
+                else:
+                    answer = st.text_area("Your answer", key=f"ans_{pos}")
+                if st.button("Check answer", type="primary"):
+                    correct = grade_answer(q, answer)
+                    combo = st.session_state.get("combo", 0)
+                    combo = combo + 1 if correct else 0
+                    st.session_state.combo = combo
+                    xp = (10 + min(combo, 5) * 2) if correct else 0
+                    db.record_attempt(q, answer, correct, xp)
+                    if q.get("review_id"):
+                        schedule_review(db, q["review_id"], correct)
+                    st.session_state.session_answers.append({"correct": correct, "xp": xp})
+                    st.session_state.last_result = (correct, q.get("explanation", ""), answer)
+                    st.session_state.position += 1
+                    st.rerun()
+                if st.session_state.get("last_result"):
+                    correct, explanation, _ = st.session_state.last_result
+                    st.info(("That's right!" if correct else "Not quite. Here's an explanation to help you learn.") + ("\\n\\n" + explanation if explanation else ""))
 
 elif page == "Progress":
     stats = db.stats()
