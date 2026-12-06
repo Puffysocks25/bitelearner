@@ -67,6 +67,8 @@ def authenticate():
 
     st.title("🍪 Bite Learner")
     st.caption("Your own space to learn, practise and remember.")
+    if not db.remote:
+        st.warning("The app is using local storage. Configure TURSO_DATABASE_URL and TURSO_AUTH_TOKEN in Streamlit secrets before inviting other people; local storage may be lost when the app restarts.")
     login_tab, signup_tab, recovery_tab = st.tabs(["Log in", "Create account", "Forgot password?"])
 
     with login_tab:
@@ -78,7 +80,7 @@ def authenticate():
             user = db.get_user_by_username(username)
             if user and _matches(password, user["password_hash"]):
                 raw, expiry = _issue_session(db, user["id"])
-                manager.set(COOKIE_NAME, raw, expires_at=expiry)
+                manager.set(COOKIE_NAME, raw, expires_at=expiry, secure=True, same_site="strict", key="set_bitelearner_session")
                 st.rerun()
             st.error("Username or password is incorrect.")
 
@@ -164,5 +166,5 @@ def logout():
     token = manager.get(COOKIE_NAME)
     if token:
         Database().revoke_auth_session(hashlib.sha256(token.encode()).hexdigest())
-    manager.delete(COOKIE_NAME)
+    manager.delete(COOKIE_NAME, key="delete_bitelearner_session")
     st.rerun()
