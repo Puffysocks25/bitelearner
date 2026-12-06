@@ -56,14 +56,16 @@ def _issue_session(db, user_id):
 
 
 def authenticate():
-    db = Database()
-    db.initialize()
-
-    # Keep the current Streamlit session authenticated while the browser cookie
-    # component finishes writing/reading its persistent cookie.
+    # Avoid opening a database connection or running schema migrations on
+    # every Streamlit rerun once this browser session is already authenticated.
     session_user = st.session_state.get("bitelearner_authenticated_user")
     if session_user:
         return session_user
+
+    db = Database()
+    if not st.session_state.get("bitelearner_db_initialized"):
+        db.initialize()
+        st.session_state["bitelearner_db_initialized"] = True
 
     manager = _cookie_manager()
     token = manager.get(COOKIE_NAME)
