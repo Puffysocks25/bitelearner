@@ -114,13 +114,17 @@ def authenticate():
     with recovery_tab:
         username = st.text_input("Username", key="recovery_username").strip()
         if st.button("Find my account"):
-            user = db.recovery_data(username) if username else None
-            if user:
-                st.session_state["recovery_user_id"] = user["id"]
-                st.session_state["recovery_q1"] = user["recovery_question_1"]
-                st.session_state["recovery_q2"] = user["recovery_question_2"]
+            if username and db.recovery_locked(username):
+                st.error("Too many recovery attempts. Please wait 15 minutes before trying again.")
             else:
-                st.error("Account not found.")
+                user = db.recovery_data(username) if username else None
+                if user:
+                    st.session_state["recovery_user_id"] = user["id"]
+                    st.session_state["recovery_username"] = user["username"]
+                    st.session_state["recovery_q1"] = user["recovery_question_1"]
+                    st.session_state["recovery_q2"] = user["recovery_question_2"]
+                else:
+                    st.error("Account not found.")
         if st.session_state.get("recovery_user_id"):
             with st.form("reset_password_form"):
                 st.write(st.session_state["recovery_q1"])
@@ -132,16 +136,23 @@ def authenticate():
                 reset = st.form_submit_button("Reset password", type="primary")
             if reset:
                 record = db.recovery_data_by_id(st.session_state["recovery_user_id"])
-                valid = record and _matches(answer1, record["recovery_answer_hash_1"]) and _matches(answer2, record["recovery_answer_hash_2"])
-                if not valid:
+                username_for_recovery = record["username"] if record else st.session_state.get("recovery_username", "")
+                locked = db.recovery_locked(username_for_recovery)
+                valid = record and not locked and _matches(answer1, record["recovery_answer_hash_1"]) and _matches(answer2, record["recovery_answer_hash_2"])
+                if locked:
+                    st.error("Too many recovery attempts. Please wait 15 minutes before trying again.")
+                elif not valid:
+                    db.record_recovery_failure(username_for_recovery)
                     st.error("The answers don't match. Please try again.")
                 elif len(new_password) < 10:
                     st.error("Use a password with at least 10 characters.")
                 elif new_password != confirm_new:
                     st.error("The passwords do not match.")
                 else:
+                    db.clear_recovery_failures(username_for_recovery)
                     db.reset_user_password(record["id"], _hash_secret(new_password))
                     st.session_state.pop("recovery_user_id", None)
+                    st.session_state.pop("recovery_username", None)
                     st.success("Password reset. You can now log in.")
     st.info("Your learning folders and progress belong to your account. You stay signed in on this device.")
     st.stop()
