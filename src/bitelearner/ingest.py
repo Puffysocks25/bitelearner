@@ -154,7 +154,28 @@ def _invidious_get(path):
 
 def _invidious_transcript(video_id):
     """Last lightweight caption fallback; does not download or transcribe video audio."""
-    raw, host = _invidious_get(f"/api/v1/captions/{quote(video_id)}?lang=en")
+    raw, host = _invidious_get(f"/api/v1/captions/{quote(video_id)}")
+    payload = json.loads(raw.decode("utf-8", errors="replace"))
+    captions = payload.get("captions", []) if isinstance(payload, dict) else []
+    english = [
+        item for item in captions
+        if isinstance(item, dict)
+        and (
+            str(item.get("languageCode", "")).lower().startswith("en")
+            or str(item.get("label", "")).lower().startswith("english")
+        )
+        and item.get("label")
+    ]
+    if not english:
+        raise ValueError("No English captions were listed by the alternative source.")
+    # Invidious returns WebVTT when a caption label is selected.
+    label = english[0]["label"]
+    raw, caption_host = _invidious_get(
+        f"/api/v1/captions/{quote(video_id)}?label={quote(label)}"
+    )
+    if caption_host != host:
+        # The same caption label should be requested from the instance that listed it.
+        raise ValueError("Alternative caption source changed during retrieval.")
     text = _parse_subtitle_content(raw.decode("utf-8", errors="replace"), ".vtt")
     if not text.strip():
         raise ValueError("No English captions were returned by the alternative source.")
