@@ -362,6 +362,14 @@ class Database:
         self.add_subject(name)
         return self.conn.execute("SELECT id FROM subjects WHERE user_id=? AND name=?",(self.user_id,name)).fetchone()[0]
 
+    def source_exists(self, subject_id, kind, source_ref):
+        """Check whether this exact source URL is already saved in this folder."""
+        self._require_user()
+        return bool(self.conn.execute(
+            "SELECT 1 FROM sources WHERE user_id=? AND subject_id=? AND kind=? AND source_ref=? LIMIT 1",
+            (self.user_id, subject_id, kind, source_ref)
+        ).fetchone())
+
     def add_source(self, sid, kind, title, ref, content):
         self._require_user()
         if not self.conn.execute("SELECT 1 FROM subjects WHERE id=? AND user_id=?", (sid,self.user_id)).fetchone():
