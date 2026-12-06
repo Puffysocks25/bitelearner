@@ -171,18 +171,31 @@ class Database:
             recovery_question_1 TEXT NOT NULL, recovery_answer_hash_1 TEXT NOT NULL,
             recovery_question_2 TEXT NOT NULL, recovery_answer_hash_2 TEXT NOT NULL,
             tour_completed INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)""")
+        def ensure_column(table, column, definition):
+            # Re-read the schema immediately before altering it. If another
+            # Streamlit run performs the same migration concurrently, verify
+            # that the column now exists before treating the error as harmless.
+            cols = {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}
+            if column in cols:
+                return False
+            try:
+                self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+                return True
+            except Exception:
+                refreshed = {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}
+                if column in refreshed:
+                    return False
+                raise
+
         user_cols = {r[1] for r in self.conn.execute("PRAGMA table_info(users)")}
-        if "username" not in user_cols:
-            self.conn.execute("ALTER TABLE users ADD COLUMN username TEXT")
-            if "email" in user_cols:
-                self.conn.execute("UPDATE users SET username=lower(substr(email,1,instr(email,'@')-1)) WHERE username IS NULL")
+        if ensure_column("users", "username", "TEXT") and "email" in user_cols:
+            self.conn.execute("UPDATE users SET username=lower(substr(email,1,instr(email,'@')-1)) WHERE username IS NULL")
         for col, definition in {
             "recovery_question_1": "TEXT", "recovery_answer_hash_1": "TEXT",
             "recovery_question_2": "TEXT", "recovery_answer_hash_2": "TEXT",
             "tour_completed": "INTEGER NOT NULL DEFAULT 0"
         }.items():
-            if col not in user_cols:
-                self.conn.execute(f"ALTER TABLE users ADD COLUMN {col} {definition}")
+            ensure_column("users", col, definition)
         self.conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username)")
         self.conn.execute("""CREATE TABLE IF NOT EXISTS auth_sessions(
             id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, token_hash TEXT NOT NULL UNIQUE,
@@ -205,9 +218,8 @@ class Database:
         for statement in ["CREATE TABLE IF NOT EXISTS subjects(id INTEGER PRIMARY KEY, user_id INTEGER, name TEXT NOT NULL, description TEXT DEFAULT '', UNIQUE(user_id,name))","CREATE TABLE IF NOT EXISTS sources(id INTEGER PRIMARY KEY, subject_id INTEGER NOT NULL, kind TEXT, title TEXT, source_ref TEXT, content TEXT, content_hash TEXT, created_at TEXT)","CREATE TABLE IF NOT EXISTS ingestion_jobs(id INTEGER PRIMARY KEY, source_id INTEGER, status TEXT, error TEXT, created_at TEXT)","CREATE TABLE IF NOT EXISTS lessons(id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL, title TEXT, body TEXT, source_ref TEXT, created_at TEXT)","CREATE TABLE IF NOT EXISTS questions(id INTEGER PRIMARY KEY, lesson_id INTEGER NOT NULL, kind TEXT, prompt TEXT, answer TEXT, choices TEXT, explanation TEXT)","CREATE TABLE IF NOT EXISTS question_attempts(id INTEGER PRIMARY KEY, question_id INTEGER, answer TEXT, correct INTEGER, xp INTEGER, created_at TEXT)","CREATE TABLE IF NOT EXISTS review_cards(id INTEGER PRIMARY KEY, lesson_id INTEGER UNIQUE, due_at TEXT, interval_days INTEGER DEFAULT 1, repetitions INTEGER DEFAULT 0, lapses INTEGER DEFAULT 0)","CREATE TABLE IF NOT EXISTS study_sessions(id INTEGER PRIMARY KEY, questions INTEGER, xp INTEGER, created_at TEXT)"]:
             self.conn.execute(statement)
         for table, column in definitions.items():
-            cols = {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}
-            if column.split()[0] not in cols:
-                self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
+            name, definition = column.split(" ", 1)
+            ensure_column(table, name, definition)
         # Replace the old global UNIQUE(name) constraint with account-scoped uniqueness.
         self.conn.commit()
         global_unique = False
