@@ -1,0 +1,13 @@
+.env
+.env.*
+.streamlit/secrets.toml
+*.db
+*.sqlite
+*.sqlite3
+bitelearner-local.db
+learn/
+__pycache__/
+.pytest_cache/
+.venv/
+venv/
+*.pyc

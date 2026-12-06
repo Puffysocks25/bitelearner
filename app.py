@@ -1,0 +1,174 @@
+import streamlit as st
+from bitelearner.db import Database
+from bitelearner.ingest import extract_upload, youtube_transcript
+from bitelearner.learning import generate_lessons, build_session, grade_answer
+from bitelearner.review import schedule_review
+from bitelearner.config import settings
+
+st.set_page_config(page_title="Bite Learner", page_icon="🍪", layout="wide")
+
+
+def login():
+    expected = settings().get("APP_PASSWORD", "")
+    if not expected:
+        st.error("Set APP_PASSWORD in Streamlit secrets before using this app.")
+        st.stop()
+    if st.session_state.get("authenticated"):
+        return
+    st.title("🍪 Bite Learner")
+    st.caption("Small lessons. Strong memory. Learn anything.")
+    with st.form("login"):
+        password = st.text_input("App password", type="password")
+        submitted = st.form_submit_button("Unlock", type="primary")
+    if submitted:
+        import hmac
+        if hmac.compare_digest(password, expected):
+            st.session_state.authenticated = True
+            st.rerun()
+        st.error("Incorrect password")
+    st.stop()
+
+
+login()
+db = Database()
+db.initialize()
+
+with st.sidebar:
+    st.title("🍪 Bite Learner")
+    page = st.radio("Navigate", ["Today", "Library", "Add material", "Progress", "Settings"])
+    st.divider()
+    subjects = db.subjects()
+    focus = st.selectbox("Focus folder", ["All subjects"] + [s["name"] for s in subjects])
+    if st.button("Lock app"):
+        st.session_state.authenticated = False
+        st.rerun()
+
+st.title(page)
+
+if page == "Add material":
+    st.write("Add a folder, video, document or your own notes.")
+    tab_folder, tab_video, tab_file, tab_notes = st.tabs(["📁 Folder", "▶️ Video", "📄 File", "✍️ Notes"])
+    with tab_folder:
+        with st.form("folder_form"):
+            name = st.text_input("Folder / subject name", placeholder="e.g. Linux")
+            description = st.text_input("What are you learning?")
+            if st.form_submit_button("Create folder"):
+                if name.strip():
+                    db.add_subject(name.strip(), description.strip())
+                    st.success("Folder created")
+                    st.rerun()
+    with tab_video:
+        with st.form("video_form"):
+            url = st.text_input("YouTube video or playlist URL")
+            subject_name = st.selectbox("Save in folder", [s["name"] for s in subjects] or ["General"])
+            if st.form_submit_button("Import video"):
+                with st.spinner("Fetching transcript and creating lessons…"):
+                    try:
+                        text, source_ref = youtube_transcript(url)
+                        sid = db.ensure_subject(subject_name)
+                        source_id = db.add_source(sid, "youtube", url, source_ref, text)
+                        lessons = generate_lessons(text, source_ref)
+                        db.save_lessons(source_id, lessons)
+                        st.success(f"Imported {len(lessons)} lessons.")
+                    except Exception as e:
+                        st.error(f"Import failed: {e}")
+    with tab_file:
+        upload = st.file_uploader("Upload PDF, DOCX, Markdown or TXT", type=["pdf", "docx", "md", "txt"])
+        subject_name = st.selectbox("File folder", [s["name"] for s in subjects] or ["General"], key="file_subject")
+        if upload and st.button("Import file"):
+            with st.spinner("Reading file and creating lessons…"):
+                try:
+                    text, ref = extract_upload(upload)
+                    sid = db.ensure_subject(subject_name)
+                    source_id = db.add_source(sid, upload.type or "file", upload.name, ref, text)
+                    lessons = generate_lessons(text, ref)
+                    db.save_lessons(source_id, lessons)
+                    st.success(f"Imported {len(lessons)} lessons.")
+                except Exception as e:
+                    st.error(f"Import failed: {e}")
+    with tab_notes:
+        with st.form("notes_form"):
+            title = st.text_input("Notes title")
+            notes = st.text_area("Paste notes", height=220)
+            subject_name = st.selectbox("Notes folder", [s["name"] for s in subjects] or ["General"], key="notes_subject")
+            if st.form_submit_button("Turn notes into lessons"):
+                if notes.strip():
+                    with st.spinner("Creating lessons…"):
+                        sid = db.ensure_subject(subject_name)
+                        source_id = db.add_source(sid, "notes", title or "Pasted notes", "User-provided notes", notes)
+                        lessons = generate_lessons(notes, "User-provided notes")
+                        db.save_lessons(source_id, lessons)
+                        st.success(f"Created {len(lessons)} lessons.")
+
+elif page == "Library":
+    lessons = db.lessons(focus)
+    if not lessons:
+        st.info("Your library is empty. Add a folder, video, file or notes to begin.")
+    for lesson in lessons:
+        with st.expander(f"{lesson['title']} · {lesson['subject']}"):
+            st.markdown(lesson["body"])
+            st.caption(f"Source: {lesson['source_ref']}")
+            st.write(f"Questions: {db.question_count(lesson['id'])}")
+
+elif page == "Today":
+    due = db.due_reviews()
+    weak = db.weak_lessons(focus)
+    new = db.new_lessons(focus)
+    count = st.segmented_control("Round size", [15, 20, 25], default=15)
+    if st.button("Build today's round", type="primary"):
+        deck = build_session(db, focus, int(count or 15))
+        st.session_state.deck = deck
+        st.session_state.position = 0
+        st.session_state.session_answers = []
+        st.rerun()
+    st.caption(f"Ready to mix {len(due)} due reviews, {len(weak)} weak lessons and {len(new)} new lessons.")
+    deck = st.session_state.get("deck", [])
+    if deck:
+        pos = st.session_state.position
+        if pos >= len(deck):
+            st.success("Round complete! Nice work.")
+            st.metric("XP earned", sum(a["xp"] for a in st.session_state.session_answers))
+            if st.button("Finish round"):
+                db.log_session(len(deck), sum(a["xp"] for a in st.session_state.session_answers))
+                st.session_state.pop("deck", None)
+                st.rerun()
+        else:
+            q = deck[pos]
+            st.progress((pos + 1) / len(deck), text=f"Question {pos + 1} of {len(deck)} · Combo {st.session_state.get('combo', 0)}")
+            st.subheader(q["prompt"])
+            if q["kind"] == "mcq" and q.get("choices"):
+                answer = st.radio("Choose an answer", q["choices"], key=f"ans_{pos}")
+            else:
+                answer = st.text_area("Your answer", key=f"ans_{pos}")
+            if st.button("Check answer", type="primary"):
+                correct = grade_answer(q, answer)
+                combo = st.session_state.get("combo", 0)
+                combo = combo + 1 if correct else 0
+                st.session_state.combo = combo
+                xp = (10 + min(combo, 5) * 2) if correct else 0
+                db.record_attempt(q, answer, correct, xp)
+                if q.get("review_id"):
+                    schedule_review(db, q["review_id"], correct)
+                st.session_state.session_answers.append({"correct": correct, "xp": xp})
+                st.session_state.last_result = (correct, q.get("explanation", ""), answer)
+                st.session_state.position += 1
+                st.rerun()
+            if st.session_state.get("last_result"):
+                correct, explanation, _ = st.session_state.last_result
+                st.info(("Correct!" if correct else "Not quite. Review this concept.") + ("\n\n" + explanation if explanation else ""))
+    else:
+        st.info("Build a round to start learning. Your reviews and new material will be interleaved.")
+
+elif page == "Progress":
+    stats = db.stats()
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Total XP", stats["xp"])
+    c2.metric("Questions answered", stats["attempts"])
+    c3.metric("Lessons", stats["lessons"])
+    st.subheader("Recent activity")
+    st.dataframe(db.recent_activity(), use_container_width=True, hide_index=True)
+
+elif page == "Settings":
+    st.write("**AI model:**", settings().get("GEMINI_MODEL", "gemini-2.5-flash"))
+    st.write("**Timezone:**", settings().get("APP_TIMEZONE", "Asia/Kolkata"))
+    st.caption("Telegram notifications are optional and are configured through Streamlit secrets.")
