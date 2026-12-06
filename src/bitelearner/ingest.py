@@ -23,13 +23,6 @@ def youtube_transcript(url):
     host = parsed.netloc.lower().removeprefix("www.")
     query = parse_qs(parsed.query)
 
-    # Playlists are not supported yet; explain that before trying transcript lookup.
-    if "list" in query or parsed.path.rstrip("/").endswith("/playlist"):
-        raise ValueError(
-            "Playlist links aren't supported yet. Open the playlist, choose one video, "
-            "and paste that video's link instead."
-        )
-
     if host == "youtu.be":
         video_id = parsed.path.strip("/").split("/")[0]
     elif host in {"youtube.com", "m.youtube.com", "youtube-nocookie.com"}:
@@ -78,3 +71,49 @@ def youtube_transcript(url):
         for s in snippets
     )
     return text, f"YouTube video {video_id}; timestamps retained"
+
+
+def youtube_playlist_videos(url):
+    """Return video metadata for every entry in a YouTube playlist."""
+    try:
+        import yt_dlp
+    except ImportError:
+        raise ValueError(
+            "Playlist importing is not available yet because a required component "
+            "isn't installed. Please try again after the app updates."
+        ) from None
+
+    options = {
+        "extract_flat": "in_playlist",
+        "skip_download": True,
+        "quiet": True,
+        "no_warnings": True,
+        "ignoreerrors": True,
+    }
+    try:
+        with yt_dlp.YoutubeDL(options) as ydl:
+            info = ydl.extract_info(url, download=False)
+    except Exception:
+        raise ValueError(
+            "Bite Learner couldn't read this playlist. Check that the playlist is "
+            "public or unlisted and that the link is correct."
+        ) from None
+
+    if not info:
+        raise ValueError(
+            "Bite Learner couldn't read this playlist. Check that it is public or unlisted."
+        )
+
+    videos = []
+    for entry in info.get("entries") or []:
+        if not entry or not entry.get("id"):
+            continue
+        video_id = entry["id"]
+        videos.append({
+            "id": video_id,
+            "title": entry.get("title") or f"YouTube video {video_id}",
+            "url": f"https://www.youtube.com/watch?v={video_id}",
+        })
+    if not videos:
+        raise ValueError("No videos were found in that playlist.")
+    return videos
